@@ -6133,7 +6133,7 @@ function Library:CreateStatsPanel(Info)
 	local Title = type(Info.Title) == 'string' and Info.Title or 'This Run';
 	local Key = tostring(Info.Id or Title);
 	local HeaderHeight = 22;
-	local RowHeight = Library.IsMobile and 19 or 17;
+	local RowHeight = Library.IsMobile and 20 or 18;
 	local Width = math.max(tonumber(Info.Width) or 150, 90);
 	local DefaultPosition = typeof(Info.Position) == 'UDim2' and Info.Position or nil;
 	local TitleWidth = 0;
@@ -6359,7 +6359,7 @@ function Library:CreateStatsPanel(Info)
 				if Text ~= Stat.LastText then
 					Stat.LastText = Text;
 					Stat.ValueLabel.Text = Text;
-					Stat.ValueWidth = Library:GetTextBounds(Text, Library.Font, 13);
+					Stat.ValueWidth = Library:GetTextBounds(Text, Library.Font, 14);
 				end;
 
 				Needed = math.max(Needed, Stat.LabelWidth + Stat.ValueWidth + 24);
@@ -6465,7 +6465,7 @@ function Library:CreateStatsPanel(Info)
 			Time = IsTime == true;
 			Started = tonumber(Config.Since) or os.clock();
 			Shown = true;
-			LabelWidth = Library:GetTextBounds(Text, Library.Font, 13);
+			LabelWidth = Library:GetTextBounds(Text, Library.Font, 14);
 			ValueWidth = 0;
 			Type = 'Stat';
 		};
@@ -6487,7 +6487,7 @@ function Library:CreateStatsPanel(Info)
 		local NameLabel = Library:CreateLabel({
 			Size = UDim2.new(1, 0, 1, 0);
 			Text = Text;
-			TextSize = 13;
+			TextSize = 14;
 			TextXAlignment = Enum.TextXAlignment.Left;
 			ZIndex = 104;
 			Parent = Row;
@@ -6497,7 +6497,7 @@ function Library:CreateStatsPanel(Info)
 			Size = UDim2.new(1, 0, 1, 0);
 			Text = '';
 			TextColor3 = Library.AccentColor;
-			TextSize = 13;
+			TextSize = 14;
 			TextXAlignment = Enum.TextXAlignment.Right;
 			ZIndex = 104;
 			Parent = Row;
@@ -6537,7 +6537,7 @@ function Library:CreateStatsPanel(Info)
 
 			Stat.Text = tostring(NewText);
 			NameLabel.Text = Stat.Text;
-			Stat.LabelWidth = Library:GetTextBounds(Stat.Text, Library.Font, 13);
+			Stat.LabelWidth = Library:GetTextBounds(Stat.Text, Library.Font, 14);
 
 			Panel:Refresh();
 		end;
