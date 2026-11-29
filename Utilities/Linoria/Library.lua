@@ -16,7 +16,7 @@ while not LocalPlayer do
 end;
 local Mouse = LocalPlayer:GetMouse();
 
-local ProtectGui = protectgui or (syn and syn.protect_gui) or (function() end);
+local ProtectGui = protectgui or (function() end);
 local GetHUI = gethui or (function() return CoreGui end);
 
 local function Elevate()
@@ -5957,6 +5957,9 @@ local function ApplyUISettings()
 	if Library.ApplySideDock then
 		Library.ApplySideDock();
 	end;
+	if Library.ApplyStatsPanels then
+		Library.ApplyStatsPanels();
+	end;
 	if Library.MenuKeybindPicker and UISettings.MenuKeybind and Library.MenuKeybindPicker.Value ~= UISettings.MenuKeybind then
 		Library.MenuKeybindPicker:SetValue({ UISettings.MenuKeybind, Library.MenuKeybindPicker.Mode or 'Toggle' });
 	end;
@@ -5985,6 +5988,23 @@ function Library:SetUISettingsFile(Path)
 			UISettings.MenuKeybind = type(Data.MenuKeybind) == 'string' and Data.MenuKeybind or nil;
 			UISettings.DockX = type(Data.DockX) == 'number' and math.clamp(Data.DockX, 0, 1) or nil;
 			UISettings.DockY = type(Data.DockY) == 'number' and math.clamp(Data.DockY, 0, 1) or nil;
+			UISettings.Stats = nil;
+
+			if type(Data.Stats) == 'table' then
+				local Stats = {};
+
+				for Key, Saved in next, Data.Stats do
+					if type(Key) == 'string' and type(Saved) == 'table' then
+						Stats[Key] = {
+							X = type(Saved.X) == 'number' and math.clamp(Saved.X, 0, 1) or nil;
+							Y = type(Saved.Y) == 'number' and math.clamp(Saved.Y, 0, 1) or nil;
+							Collapsed = Saved.Collapsed == true or nil;
+						};
+					end;
+				end;
+
+				UISettings.Stats = Stats;
+			end;
 		end;
 	end;
 	ApplyUISettings();
@@ -6092,6 +6112,548 @@ Library:Loop(1, function()
 		ApplyWatermarkText(FormatWatermark(WatermarkTemplate));
 	end;
 end);
+
+local StatsPanels = {};
+
+function Library.ApplyStatsPanels()
+	for _, Panel in ipairs(StatsPanels) do
+		Panel.ApplySaved();
+	end;
+end;
+
+function Library:CreateStatsPanel(Info)
+	Elevate();
+
+	if type(Info) == 'string' then
+		Info = { Title = Info };
+	end;
+
+	Info = type(Info) == 'table' and Info or {};
+
+	local Title = type(Info.Title) == 'string' and Info.Title or 'This Run';
+	local Key = tostring(Info.Id or Title);
+	local HeaderHeight = 22;
+	local RowHeight = Library.IsMobile and 19 or 17;
+	local Width = math.max(tonumber(Info.Width) or 150, 90);
+	local DefaultPosition = typeof(Info.Position) == 'UDim2' and Info.Position or nil;
+	local TitleWidth = 0;
+	local Dragging = false;
+
+	local Panel = {
+		Stats = {};
+		Order = {};
+		Title = Title;
+		Collapsed = false;
+		Visible = Info.Visible ~= false;
+		StartTime = os.clock();
+		Type = 'StatsPanel';
+	};
+
+	local Outer = Library:Create('Frame', {
+		Active = true;
+		BackgroundColor3 = Color3.new(0, 0, 0);
+		BorderColor3 = Color3.new(0, 0, 0);
+		Position = DefaultPosition or UDim2.new(1, -(Width + 10), 0.3, 0);
+		Size = UDim2.fromOffset(Width, HeaderHeight);
+		Visible = Panel.Visible;
+		ZIndex = 100;
+		Parent = ScreenGui;
+	});
+
+	local Inner = Library:Create('Frame', {
+		BackgroundColor3 = Library.MainColor;
+		BorderColor3 = Library.OutlineColor;
+		BorderMode = Enum.BorderMode.Inset;
+		Size = UDim2.new(1, 0, 1, 0);
+		ZIndex = 101;
+		Parent = Outer;
+	});
+
+	Library:AddToRegistry(Inner, {
+		BackgroundColor3 = 'MainColor';
+		BorderColor3 = 'OutlineColor';
+	}, true);
+
+	local ColorFrame = Library:Create('Frame', {
+		BackgroundColor3 = Library.AccentColor;
+		BorderSizePixel = 0;
+		Size = UDim2.new(1, 0, 0, 2);
+		ZIndex = 102;
+		Parent = Inner;
+	});
+
+	Library:AddToRegistry(ColorFrame, {
+		BackgroundColor3 = 'AccentColor';
+	}, true);
+
+	local TitleLabel = Library:CreateLabel({
+		Position = UDim2.fromOffset(5, 2);
+		Size = UDim2.new(1, -24, 0, 20);
+		Text = Title;
+		TextSize = 14;
+		TextTruncate = Enum.TextTruncate.AtEnd;
+		TextXAlignment = Enum.TextXAlignment.Left;
+		ZIndex = 104;
+		Parent = Inner;
+	}, true);
+
+	local Mark = Library:CreateLabel({
+		AnchorPoint = Vector2.new(1, 0);
+		Position = UDim2.new(1, -5, 0, 2);
+		Size = UDim2.fromOffset(12, 20);
+		Text = '-';
+		TextSize = 14;
+		ZIndex = 104;
+		Parent = Inner;
+	}, true);
+
+	local Container = Library:Create('Frame', {
+		BackgroundTransparency = 1;
+		ClipsDescendants = true;
+		Position = UDim2.fromOffset(0, HeaderHeight);
+		Size = UDim2.new(1, 0, 1, -HeaderHeight);
+		ZIndex = 102;
+		Parent = Inner;
+	});
+
+	Library:Create('UIListLayout', {
+		FillDirection = Enum.FillDirection.Vertical;
+		SortOrder = Enum.SortOrder.LayoutOrder;
+		Parent = Container;
+	});
+
+	Library:Create('UIPadding', {
+		PaddingLeft = UDim.new(0, 5);
+		PaddingRight = UDim.new(0, 5);
+		Parent = Container;
+	});
+
+	local function GetPixels()
+		local Screen = ScreenGui.AbsoluteSize;
+		local Position = Outer.Position;
+
+		return Position.X.Scale * Screen.X + Position.X.Offset, Position.Y.Scale * Screen.Y + Position.Y.Offset;
+	end;
+
+	local function Place(X, Y)
+		local Screen = ScreenGui.AbsoluteSize;
+
+		if Screen.X <= 0 or Screen.Y <= 0 then
+			Outer.Position = UDim2.fromOffset(X, Y);
+			return;
+		end;
+
+		X = math.clamp(X, 0, math.max(0, Screen.X - Outer.Size.X.Offset));
+		Y = math.clamp(Y, 0, math.max(0, Screen.Y - Outer.Size.Y.Offset));
+
+		Outer.Position = UDim2.fromScale(X / Screen.X, Y / Screen.Y);
+	end;
+
+	local function KeepOnScreen()
+		local Screen = ScreenGui.AbsoluteSize;
+
+		if Screen.X > 0 and Screen.Y > 0 then
+			Place(GetPixels());
+		end;
+	end;
+
+	local function Resize()
+		local Count = 0;
+
+		for _, Stat in ipairs(Panel.Order) do
+			if Stat.Shown then
+				Count = Count + 1;
+			end;
+		end;
+
+		local Height = HeaderHeight;
+
+		if not Panel.Collapsed and Count > 0 then
+			Height = HeaderHeight + Count * RowHeight + 4;
+		end;
+
+		Outer.Size = UDim2.fromOffset(Width, Height);
+		Container.Visible = not Panel.Collapsed;
+		Mark.Text = Panel.Collapsed and '+' or '-';
+
+		KeepOnScreen();
+	end;
+
+	local function Store(Field, Value)
+		if type(UISettings.Stats) ~= 'table' then
+			UISettings.Stats = {};
+		end;
+
+		local Saved = UISettings.Stats[Key];
+
+		if type(Saved) ~= 'table' then
+			Saved = {};
+			UISettings.Stats[Key] = Saved;
+		end;
+
+		Saved[Field] = Value;
+	end;
+
+	local function GetStatText(Stat)
+		if Stat.Time then
+			return FormatElapsed(math.max(os.clock() - Stat.Started, 0));
+		end;
+
+		local Config = Stat.Info;
+		local Value = Stat.Value;
+
+		if Stat.Source then
+			local Success, Result = pcall(Stat.Source);
+
+			Elevate();
+
+			if not Success then
+				if not Stat.Failed then
+					Stat.Failed = true;
+					Library:LogError(Result);
+				end;
+
+				return Stat.LastText or '';
+			end;
+
+			Value = Result;
+		end;
+
+		if type(Value) ~= 'number' then
+			return Value == nil and '' or tostring(Value);
+		end;
+
+		local Elapsed = math.max(os.clock() - Stat.Started, 1);
+		local PerHour = Value / Elapsed * 3600;
+
+		if type(Config.Format) == 'function' then
+			local Success, Result = pcall(Config.Format, Value, PerHour, Elapsed);
+
+			Elevate();
+
+			if Success and Result ~= nil then
+				return tostring(Result);
+			end;
+		end;
+
+		local Text = Library:FormatNumber(Value, Config.Decimals);
+
+		if Config.PerHour == 'both' then
+			Text = Text .. ' (' .. Library:FormatNumber(PerHour, Config.Decimals) .. '/hr)';
+		elseif Config.PerHour then
+			Text = Library:FormatNumber(PerHour, Config.Decimals) .. '/hr';
+		end;
+
+		return (Config.Prefix or '') .. Text .. (Config.Suffix or '');
+	end;
+
+	function Panel:Refresh()
+		Elevate();
+
+		local Needed = TitleWidth;
+
+		for _, Stat in ipairs(Panel.Order) do
+			if Stat.Shown then
+				local Text = GetStatText(Stat);
+
+				if Text ~= Stat.LastText then
+					Stat.LastText = Text;
+					Stat.ValueLabel.Text = Text;
+					Stat.ValueWidth = Library:GetTextBounds(Text, Library.Font, 13);
+				end;
+
+				Needed = math.max(Needed, Stat.LabelWidth + Stat.ValueWidth + 24);
+			end;
+		end;
+
+		if Needed > Width then
+			Width = math.ceil(Needed);
+			Resize();
+		end;
+	end;
+
+	function Panel:SetTitle(Text)
+		Elevate();
+
+		Panel.Title = tostring(Text);
+		TitleLabel.Text = Panel.Title;
+		TitleWidth = Library:GetTextBounds(Panel.Title, Library.Font, 14) + 30;
+
+		Panel:Refresh();
+	end;
+
+	function Panel:SetVisible(Visible)
+		Elevate();
+
+		Panel.Visible = Visible == true;
+		Outer.Visible = Panel.Visible;
+
+		if Panel.Visible then
+			Panel:Refresh();
+			KeepOnScreen();
+		end;
+	end;
+
+	function Panel:SetCollapsed(Collapsed, NoSave)
+		Elevate();
+
+		Panel.Collapsed = Collapsed == true;
+		Resize();
+
+		if not Panel.Collapsed then
+			Panel:Refresh();
+		end;
+
+		if not NoSave then
+			Store('Collapsed', Panel.Collapsed or nil);
+			SaveUISettings();
+		end;
+	end;
+
+	function Panel:ResetPosition()
+		Elevate();
+
+		Store('X', nil);
+		Store('Y', nil);
+		SaveUISettings();
+
+		Outer.Position = DefaultPosition or UDim2.new(1, -(Width + 10), 0.3, 0);
+		KeepOnScreen();
+	end;
+
+	function Panel:Reset()
+		Panel.StartTime = os.clock();
+
+		for _, Stat in ipairs(Panel.Order) do
+			Stat:Reset();
+		end;
+
+		Panel:Refresh();
+	end;
+
+	function Panel.ApplySaved()
+		Elevate();
+
+		local Saved = type(UISettings.Stats) == 'table' and UISettings.Stats[Key];
+
+		if type(Saved) ~= 'table' then
+			Saved = nil;
+		end;
+
+		if Saved and type(Saved.X) == 'number' and type(Saved.Y) == 'number' then
+			Outer.Position = UDim2.fromScale(math.clamp(Saved.X, 0, 1), math.clamp(Saved.Y, 0, 1));
+		elseif not Dragging then
+			Outer.Position = DefaultPosition or UDim2.new(1, -(Width + 10), 0.3, 0);
+		end;
+
+		Panel.Collapsed = Saved ~= nil and Saved.Collapsed == true;
+		Resize();
+	end;
+
+	local function CreateStat(Idx, Config, IsTime)
+		Elevate();
+
+		Config = type(Config) == 'table' and Config or {};
+
+		local Text = tostring(Config.Text == nil and Idx or Config.Text);
+		local Default = tonumber(Config.Default) or 0;
+
+		local Stat = {
+			Info = Config;
+			Text = Text;
+			Value = Default;
+			Time = IsTime == true;
+			Started = tonumber(Config.Since) or os.clock();
+			Shown = true;
+			LabelWidth = Library:GetTextBounds(Text, Library.Font, 13);
+			ValueWidth = 0;
+			Type = 'Stat';
+		};
+
+		if type(Config.Value) == 'function' then
+			Stat.Source = Config.Value;
+		elseif Config.Value ~= nil then
+			Stat.Value = Config.Value;
+		end;
+
+		local Row = Library:Create('Frame', {
+			BackgroundTransparency = 1;
+			LayoutOrder = #Panel.Order + 1;
+			Size = UDim2.new(1, 0, 0, RowHeight);
+			ZIndex = 102;
+			Parent = Container;
+		});
+
+		local NameLabel = Library:CreateLabel({
+			Size = UDim2.new(1, 0, 1, 0);
+			Text = Text;
+			TextSize = 13;
+			TextXAlignment = Enum.TextXAlignment.Left;
+			ZIndex = 104;
+			Parent = Row;
+		}, true);
+
+		local ValueLabel = Library:CreateLabel({
+			Size = UDim2.new(1, 0, 1, 0);
+			Text = '';
+			TextColor3 = Library.AccentColor;
+			TextSize = 13;
+			TextXAlignment = Enum.TextXAlignment.Right;
+			ZIndex = 104;
+			Parent = Row;
+		}, true);
+
+		Library:AddToRegistry(ValueLabel, {
+			TextColor3 = 'AccentColor';
+		}, true);
+
+		Stat.ValueLabel = ValueLabel;
+
+		function Stat:Add(Amount)
+			if type(Stat.Value) ~= 'number' then
+				Stat.Value = 0;
+			end;
+
+			Stat.Value = Stat.Value + (tonumber(Amount) or 1);
+
+			return Stat.Value;
+		end;
+
+		function Stat:Set(Value)
+			Stat.Value = Value;
+		end;
+
+		function Stat:Reset()
+			Stat.Started = os.clock();
+			Stat.Failed = false;
+
+			if not Stat.Source then
+				Stat.Value = Default;
+			end;
+		end;
+
+		function Stat:SetText(NewText)
+			Elevate();
+
+			Stat.Text = tostring(NewText);
+			NameLabel.Text = Stat.Text;
+			Stat.LabelWidth = Library:GetTextBounds(Stat.Text, Library.Font, 13);
+
+			Panel:Refresh();
+		end;
+
+		function Stat:SetVisible(Visible)
+			Elevate();
+
+			Stat.Shown = Visible == true;
+			Row.Visible = Stat.Shown;
+
+			Resize();
+			Panel:Refresh();
+		end;
+
+		table.insert(Panel.Order, Stat);
+		Panel.Stats[Idx] = Stat;
+
+		Resize();
+		Panel:Refresh();
+
+		return Stat;
+	end;
+
+	function Panel:AddStat(Idx, Config)
+		return CreateStat(Idx, Config, false);
+	end;
+
+	function Panel:AddTime(Idx, Config)
+		return CreateStat(Idx == nil and 'Time running' or Idx, Config, true);
+	end;
+
+	Outer.InputBegan:Connect(function(Input)
+		Elevate();
+
+		if Input.UserInputType == Enum.UserInputType.MouseButton2 then
+			Panel:ResetPosition();
+			Library:Notify('Stats panel position reset', 2);
+			return;
+		end;
+
+		if Input.UserInputType ~= Enum.UserInputType.MouseButton1 and Input.UserInputType ~= Enum.UserInputType.Touch then
+			return;
+		end;
+
+		if Dragging then
+			return;
+		end;
+
+		Dragging = true;
+
+		local StartX, StartY = GetPointerPosition(Input);
+		local PanelX, PanelY = GetPixels();
+		local OnHeader = StartY - Outer.AbsolutePosition.Y <= HeaderHeight;
+		local Moved = false;
+
+		while IsPointerHeld(Input) and not Library.Unloaded do
+			local X, Y = GetPointerPosition(Input);
+			local DeltaX, DeltaY = X - StartX, Y - StartY;
+
+			if not Moved and not Library.CantDragForced and math.abs(DeltaX) + math.abs(DeltaY) > 8 then
+				Moved = true;
+				Library.CanDrag = false;
+			end;
+
+			if Moved then
+				Place(PanelX + DeltaX, PanelY + DeltaY);
+			end;
+
+			RenderStepped:Wait();
+		end;
+
+		Dragging = false;
+
+		if Library.Unloaded then
+			return;
+		end;
+
+		if Moved then
+			if not Library.PickerOpen then
+				Library.CanDrag = true;
+			end;
+
+			local Screen = ScreenGui.AbsoluteSize;
+
+			if Screen.X > 0 and Screen.Y > 0 then
+				Store('X', Outer.Position.X.Scale);
+				Store('Y', Outer.Position.Y.Scale);
+				SaveUISettings();
+			end;
+		elseif OnHeader then
+			Panel:SetCollapsed(not Panel.Collapsed);
+		end;
+	end);
+
+	Library:GiveSignal(ScreenGui:GetPropertyChangedSignal('AbsoluteSize'):Connect(function()
+		Elevate();
+		KeepOnScreen();
+	end));
+
+	TitleWidth = Library:GetTextBounds(Title, Library.Font, 14) + 30;
+
+	table.insert(StatsPanels, Panel);
+
+	Panel.Holder = Outer;
+	Panel.ApplySaved();
+
+	Library:Loop(math.max(tonumber(Info.Interval) or 0.5, 0.1), function()
+		if Outer.Visible and not Panel.Collapsed then
+			Panel:Refresh();
+		end;
+	end);
+
+	Library.StatsPanel = Library.StatsPanel or Panel;
+
+	return Panel;
+end;
 
 function Library:SetFont(Font)
 	if type(Font) == 'string' then
