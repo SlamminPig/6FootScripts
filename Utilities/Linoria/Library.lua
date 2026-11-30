@@ -6139,6 +6139,7 @@ function Library:CreateStatsPanel(Info)
 	local HeaderHeight = 22;
 	local RowHeight = Library.IsMobile and 20 or 18;
 	local Width = math.max(tonumber(Info.Width) or 150, 90);
+	local MinWidth = Width;
 	local DefaultPosition = typeof(Info.Position) == 'UDim2' and Info.Position or nil;
 	local TitleWidth = 0;
 	local BrandWidth = 0;
@@ -6407,6 +6408,28 @@ function Library:CreateStatsPanel(Info)
 			Width = math.ceil(Needed);
 			Resize();
 		end;
+	end;
+
+	function Panel:Remeasure()
+		Elevate();
+
+		UpdateHeader();
+
+		local Needed = TitleWidth;
+
+		for _, Stat in ipairs(Panel.Order) do
+			Stat.LabelWidth = Library:GetTextBounds(Stat.Text, Library.Font, 14);
+			Stat.ValueWidth = Library:GetTextBounds(Stat.LastText or '', Library.Font, 14);
+
+			if Stat.Shown then
+				Needed = math.max(Needed, Stat.LabelWidth + Stat.ValueWidth + 24);
+			end;
+		end;
+
+		Width = math.max(MinWidth, math.ceil(Needed));
+
+		Resize();
+		Panel:Refresh();
 	end;
 
 	function Panel:SetTitle(Text)
@@ -6720,6 +6743,11 @@ function Library:SetFont(Font)
 			Object.Font = Font;
 		end;
 	end;
+
+	for _, Panel in ipairs(StatsPanels) do
+		Panel:Remeasure();
+	end;
+
 	return true;
 end;
 
