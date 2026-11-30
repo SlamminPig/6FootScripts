@@ -5988,6 +5988,7 @@ function Library:SetUISettingsFile(Path)
 			UISettings.MenuKeybind = type(Data.MenuKeybind) == 'string' and Data.MenuKeybind or nil;
 			UISettings.DockX = type(Data.DockX) == 'number' and math.clamp(Data.DockX, 0, 1) or nil;
 			UISettings.DockY = type(Data.DockY) == 'number' and math.clamp(Data.DockY, 0, 1) or nil;
+			UISettings.MenuHidden = Data.MenuHidden == true or nil;
 			UISettings.Stats = nil;
 
 			if type(Data.Stats) == 'table' then
@@ -6008,6 +6009,9 @@ function Library:SetUISettingsFile(Path)
 		end;
 	end;
 	ApplyUISettings();
+	if Library.ResolveMenuState then
+		Library.ResolveMenuState();
+	end;
 end;
 
 function Library:AddMenuKeybind(Groupbox, Info)
@@ -6137,6 +6141,7 @@ function Library:CreateStatsPanel(Info)
 	local Width = math.max(tonumber(Info.Width) or 150, 90);
 	local DefaultPosition = typeof(Info.Position) == 'UDim2' and Info.Position or nil;
 	local TitleWidth = 0;
+	local BrandWidth = 0;
 	local Dragging = false;
 
 	local Panel = {
@@ -6146,6 +6151,7 @@ function Library:CreateStatsPanel(Info)
 		Collapsed = false;
 		Visible = Info.Visible ~= false;
 		StartTime = os.clock();
+		Brand = type(Info.Brand) == 'string' and Info.Brand or '';
 		Type = 'StatsPanel';
 	};
 
@@ -6206,6 +6212,37 @@ function Library:CreateStatsPanel(Info)
 		ZIndex = 104;
 		Parent = Inner;
 	}, true);
+
+	local BrandLabel = Library:CreateLabel({
+		AnchorPoint = Vector2.new(1, 0);
+		Position = UDim2.new(1, -21, 0, 2);
+		Size = UDim2.fromOffset(0, 20);
+		Text = '';
+		TextColor3 = Library.AccentColor;
+		TextSize = 14;
+		TextXAlignment = Enum.TextXAlignment.Right;
+		Visible = false;
+		ZIndex = 104;
+		Parent = Inner;
+	}, true);
+
+	Library:AddToRegistry(BrandLabel, {
+		TextColor3 = 'AccentColor';
+	}, true);
+
+	local function UpdateHeader()
+		local Brand = Panel.Brand;
+
+		BrandWidth = Brand ~= '' and Library:GetTextBounds(Brand, Library.Font, 14) or 0;
+
+		BrandLabel.Text = Brand;
+		BrandLabel.Visible = Brand ~= '';
+		BrandLabel.Size = UDim2.fromOffset(BrandWidth, 20);
+
+		TitleLabel.Text = Panel.Title;
+		TitleLabel.Size = UDim2.new(1, -24 - (BrandWidth > 0 and BrandWidth + 8 or 0), 0, 20);
+		TitleWidth = Library:GetTextBounds(Panel.Title, Library.Font, 14) + 30 + (BrandWidth > 0 and BrandWidth + 10 or 0);
+	end;
 
 	local Container = Library:Create('Frame', {
 		BackgroundTransparency = 1;
@@ -6376,8 +6413,16 @@ function Library:CreateStatsPanel(Info)
 		Elevate();
 
 		Panel.Title = tostring(Text);
-		TitleLabel.Text = Panel.Title;
-		TitleWidth = Library:GetTextBounds(Panel.Title, Library.Font, 14) + 30;
+		UpdateHeader();
+
+		Panel:Refresh();
+	end;
+
+	function Panel:SetBrand(Text)
+		Elevate();
+
+		Panel.Brand = Text == nil and '' or tostring(Text);
+		UpdateHeader();
 
 		Panel:Refresh();
 	end;
@@ -6637,7 +6682,7 @@ function Library:CreateStatsPanel(Info)
 		KeepOnScreen();
 	end));
 
-	TitleWidth = Library:GetTextBounds(Title, Library.Font, 14) + 30;
+	UpdateHeader();
 
 	table.insert(StatsPanels, Panel);
 
@@ -6768,6 +6813,10 @@ function Library:CreateWindow(...)
 
 	if Config.RememberTab ~= nil then
 		Library.RememberTab = Config.RememberTab == true
+	end
+
+	if Config.RememberMenu ~= nil then
+		Library.RememberMenu = Config.RememberMenu == true
 	end
 
 	if Config.TabPadding <= 0 then
@@ -8157,6 +8206,11 @@ function Library:CreateWindow(...)
 		Library.Toggled = Toggled;
 		ModalElement.Modal = Toggled;
 
+		if Library.RememberMenu and (UISettings.MenuHidden == true) ~= (not Toggled) then
+			UISettings.MenuHidden = not Toggled or nil;
+			SaveUISettings();
+		end;
+
 		if Toggled then
 
 			Outer.Visible = true;
@@ -8592,7 +8646,45 @@ function Library:CreateWindow(...)
 		Library.ApplySideDock();
 	end
 
-	if Config.AutoShow then task.spawn(Library.Toggle) end
+	if Config.AutoShow then
+		local Resolved = false;
+
+		local function ShowMenu()
+			if Resolved then
+				return;
+			end;
+
+			Resolved = true;
+			Library.ResolveMenuState = nil;
+
+			if Library.Unloaded then
+				return;
+			end;
+
+			Elevate();
+
+			if Library.RememberMenu and UISettings.MenuHidden == true then
+				Library.HideNotified = true;
+
+				if Library.IsMobile then
+					Library:Notify({ Text = 'Menu is hidden. Tap Toggle UI to show it'; Time = 8; Key = 'MenuHidden' });
+				else
+					Library:Notify({ Text = ('Menu is hidden. Press %s to show it'):format(UISettings.MenuKeybind or Library:GetMenuKeybindText()); Time = 8; Key = 'MenuHidden' });
+				end;
+
+				return;
+			end;
+
+			task.spawn(Library.Toggle);
+		end;
+
+		if Library.RememberMenu and not UISettingsFile then
+			Library.ResolveMenuState = ShowMenu;
+			task.delay(3, ShowMenu);
+		else
+			ShowMenu();
+		end;
+	end
 
 	if Library.IsMobile then
 		local BaseSize = nil;
