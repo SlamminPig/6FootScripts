@@ -6231,8 +6231,38 @@ function Library:CreateStatsPanel(Info)
 		TextColor3 = 'AccentColor';
 	}, true);
 
+	local CopyColor = Color3.fromRGB(150, 150, 150);
+	local CopyWidth = 0;
+
+	local CopyLabel = Library:Create('TextLabel', {
+		AnchorPoint = Vector2.new(1, 0);
+		BackgroundTransparency = 1;
+		Font = Library.Font;
+		Position = UDim2.new(1, -21, 0, 2);
+		Size = UDim2.fromOffset(0, 20);
+		Text = 'Copy';
+		TextColor3 = CopyColor;
+		TextSize = 14;
+		TextStrokeTransparency = 1;
+		TextXAlignment = Enum.TextXAlignment.Right;
+		Visible = Info.Copy ~= false;
+		ZIndex = 104;
+		Parent = Inner;
+	});
+
+	CopyLabel.MouseEnter:Connect(function()
+		Elevate();
+		CopyLabel.TextColor3 = Library.AccentColor;
+	end);
+
+	CopyLabel.MouseLeave:Connect(function()
+		Elevate();
+		CopyLabel.TextColor3 = CopyColor;
+	end);
+
 	local function UpdateHeader()
 		local Brand = Panel.Brand;
+		local Used = 0;
 
 		BrandWidth = Brand ~= '' and Library:GetTextBounds(Brand, Library.Font, 14) or 0;
 
@@ -6240,9 +6270,21 @@ function Library:CreateStatsPanel(Info)
 		BrandLabel.Visible = Brand ~= '';
 		BrandLabel.Size = UDim2.fromOffset(BrandWidth, 20);
 
+		if BrandWidth > 0 then
+			Used = BrandWidth + 10;
+		end;
+
+		CopyWidth = CopyLabel.Visible and Library:GetTextBounds(CopyLabel.Text, Library.Font, 14) or 0;
+		CopyLabel.Position = UDim2.new(1, -21 - Used, 0, 2);
+		CopyLabel.Size = UDim2.fromOffset(CopyWidth, 20);
+
+		if CopyWidth > 0 then
+			Used = Used + CopyWidth + 10;
+		end;
+
 		TitleLabel.Text = Panel.Title;
-		TitleLabel.Size = UDim2.new(1, -24 - (BrandWidth > 0 and BrandWidth + 8 or 0), 0, 20);
-		TitleWidth = Library:GetTextBounds(Panel.Title, Library.Font, 14) + 30 + (BrandWidth > 0 and BrandWidth + 10 or 0);
+		TitleLabel.Size = UDim2.new(1, -24 - Used, 0, 20);
+		TitleWidth = Library:GetTextBounds(Panel.Title, Library.Font, 14) + 30 + Used;
 	end;
 
 	local Container = Library:Create('Frame', {
@@ -6478,6 +6520,42 @@ function Library:CreateStatsPanel(Info)
 		end;
 	end;
 
+	function Panel:GetText()
+		Elevate();
+
+		local Lines = { Panel.Brand ~= '' and (Panel.Brand .. ' | ' .. Panel.Title) or Panel.Title };
+
+		for _, Stat in ipairs(Panel.Order) do
+			if Stat.Shown then
+				table.insert(Lines, Stat.Text .. ': ' .. GetStatText(Stat));
+			end;
+		end;
+
+		return table.concat(Lines, '\n');
+	end;
+
+	function Panel:Copy(Plain)
+		local Text = Panel:GetText();
+		local Clipboard = setclipboard or toclipboard;
+
+		if not Clipboard then
+			Library:Notify('Your executor cannot copy to the clipboard', 3, nil, 'error');
+			return false, Text;
+		end;
+
+		local Success = pcall(Clipboard, Plain and Text or '```\n' .. Text .. '\n```');
+
+		Elevate();
+
+		if not Success then
+			Library:Notify('Failed to copy stats', 3, nil, 'error');
+			return false, Text;
+		end;
+
+		Library:Notify('Copied stats', 3, nil, 'success');
+		return true, Text;
+	end;
+
 	function Panel:ResetPosition()
 		Elevate();
 
@@ -6659,6 +6737,13 @@ function Library:CreateStatsPanel(Info)
 		local StartX, StartY = GetPointerPosition(Input);
 		local PanelX, PanelY = GetPixels();
 		local OnHeader = StartY - Outer.AbsolutePosition.Y <= HeaderHeight;
+		local OnCopy = false;
+
+		if OnHeader and CopyLabel.Visible then
+			local Left = CopyLabel.AbsolutePosition.X;
+
+			OnCopy = StartX >= Left - 5 and StartX <= Left + CopyLabel.AbsoluteSize.X + 5;
+		end;
 		local Moved = false;
 
 		while IsPointerHeld(Input) and not Library.Unloaded do
@@ -6695,6 +6780,8 @@ function Library:CreateStatsPanel(Info)
 				Store('Y', Outer.Position.Y.Scale);
 				SaveUISettings();
 			end;
+		elseif OnCopy then
+			Panel:Copy();
 		elseif OnHeader then
 			Panel:SetCollapsed(not Panel.Collapsed);
 		end;
