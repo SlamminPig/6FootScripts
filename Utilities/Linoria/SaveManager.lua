@@ -147,6 +147,63 @@ local SaveManager = {} do
 		if toggle and toggle.Value ~= enabled then
 			toggle:SetValue(enabled)
 		end
+
+		if enabled then
+			self:EnsureAutoSaveConfig()
+		end
+	end
+
+	function SaveManager:EnsureAutoSaveConfig()
+		if not self.AutoSave then
+			return false
+		end
+
+		if self.CurrentConfig then
+			return true
+		end
+
+		local name = type(self.AutoSaveName) == 'string' and self.AutoSaveName or 'autosave'
+		if isfile(self.Folder .. '/settings/' .. name .. '.json') then
+			return false
+		end
+
+		if not self:Save(name) then
+			return false
+		end
+
+		local autoload = self.Folder .. '/settings/autoload.txt'
+		local setAutoload = not isfile(autoload) and pcall(writefile, autoload, name)
+
+		if self.Library then
+			self.Library:SafeCallback(function()
+				if setAutoload and self.AutoloadLabel then
+					self.AutoloadLabel:SetText('Current autoload config: ' .. name)
+				end
+
+				local list = Options and Options.SaveManager_ConfigList
+				if list then
+					list:SetValues(self:RefreshConfigList())
+					list:SetValue(name)
+				end
+			end)
+
+			self.Library:Notify(string.format('Autosave created config %q', name), 4)
+		end
+
+		return true
+	end
+
+	function SaveManager:CaptureDefaults()
+		self.Defaults = self:Export()
+		return self.Defaults ~= nil
+	end
+
+	function SaveManager:ResetToDefaults()
+		if not self.Defaults then
+			return false, 'defaults are not available'
+		end
+
+		return self:Import(self.Defaults)
 	end
 
 	function SaveManager:FlushAutoSave()
@@ -162,7 +219,11 @@ local SaveManager = {} do
 	end
 
 	function SaveManager:QueueAutoSave()
-		if not self.AutoSave or not self.CurrentConfig then
+		if not self.AutoSave then
+			return
+		end
+
+		if not self.CurrentConfig and not self:EnsureAutoSaveConfig() then
 			return
 		end
 
@@ -324,7 +385,10 @@ local SaveManager = {} do
 		local file = self.Folder .. '/settings/' .. name .. '.json'
 		if not isfile(file) then return false, 'invalid file' end
 
-		local success, err = self:Import(readfile(file))
+		local read, content = pcall(readfile, file)
+		if not read then return false, 'read file error' end
+
+		local success, err = self:Import(content)
 		if success then
 			self.CurrentConfig = name
 			self.AutoSavePending = false
@@ -354,8 +418,8 @@ local SaveManager = {} do
 
 	function SaveManager:IgnoreThemeSettings()
 		self:SetIgnoreIndexes({ 
-			"BackgroundColor", "MainColor", "AccentColor", "OutlineColor", "FontColor", -- themes
-			"ThemeManager_ThemeList", 'ThemeManager_CustomThemeList', 'ThemeManager_CustomThemeName', 'ThemeManager_Font', 'ThemeManager_Rainbow', 'ThemeManager_RainbowSpeed', -- themes
+			"BackgroundColor", "MainColor", "AccentColor", "OutlineColor", "FontColor",
+			"ThemeManager_ThemeList", 'ThemeManager_CustomThemeList', 'ThemeManager_CustomThemeName', 'ThemeManager_Font', 'ThemeManager_Rainbow', 'ThemeManager_RainbowSpeed',
 		})
 	end
 
@@ -370,14 +434,18 @@ local SaveManager = {} do
 
 		for i = 1, #paths do
 			if not isfolder(paths[i]) then
-				makefolder(paths[i])
+				pcall(makefolder, paths[i])
 			end
 		end
 	end
 
 	function SaveManager:RefreshConfigList()
-		local list = listfiles(self.Folder .. '/settings')
+		local success, list = pcall(listfiles, self.Folder .. '/settings')
 		local out = {}
+
+		if not success or type(list) ~= 'table' then
+			return out
+		end
 
 		for i = 1, #list do
 			local name = list[i]:match('([^\\/]+)%.json$')
@@ -408,11 +476,14 @@ local SaveManager = {} do
 
 	function SaveManager:LoadAutoloadConfig()
 		if isfile(self.Folder .. '/settings/autoload.txt') then
-			local name = readfile(self.Folder .. '/settings/autoload.txt')
+			local read, name = pcall(readfile, self.Folder .. '/settings/autoload.txt')
+			if not read then
+				return self.Library:Notify('Failed to load autoload config: read file error', nil, nil, 'error')
+			end
 
 			local success, err = self:Load(name)
 			if not success then
-				return self.Library:Notify('Failed to load autoload config: ' .. err, nil, nil, 'error')
+				return self.Library:Notify('Failed to load autoload config: ' .. tostring(err), nil, nil, 'error')
 			end
 
 			self.Library:Notify(string.format('Auto loaded config %q', name))
@@ -422,6 +493,10 @@ local SaveManager = {} do
 
 	function SaveManager:BuildConfigSection(tab)
 		assert(self.Library, 'Must set SaveManager.Library')
+
+		if not self.Defaults and not self.CurrentConfig then
+			self:CaptureDefaults()
+		end
 
 		local section = tab:AddRightGroupbox('Configuration')
 
@@ -494,7 +569,9 @@ local SaveManager = {} do
 			if not name then
 				return self.Library:Notify('Select a config first', 2)
 			end
-			writefile(self.Folder .. '/settings/autoload.txt', name)
+			if not pcall(writefile, self.Folder .. '/settings/autoload.txt', name) then
+				return self.Library:Notify('Failed to set autoload: write file error', nil, nil, 'error')
+			end
 			SaveManager.AutoloadLabel:SetText('Current autoload config: ' .. name)
 			self.Library:Notify(string.format('Set %q to auto load', name))
 		end)
@@ -522,37 +599,26 @@ local SaveManager = {} do
 			end,
 		})
 
-		section:AddDivider()
+		if self.Defaults then
+			section:AddButton({
+				Text = 'Reset to defaults',
+				DoubleClick = true,
+				Func = function()
+					local success, err = self:ResetToDefaults()
+					if not success then
+						return self.Library:Notify('Failed to reset settings: ' .. tostring(err), nil, nil, 'error')
+					end
 
-		section:AddButton('Copy config', function()
-			local clipboard = setclipboard or toclipboard
-			if not clipboard then
-				return self.Library:Notify('Your executor does not support copying to clipboard', 3)
-			end
-
-			local encoded, err = self:Export()
-			if not encoded then
-				return self.Library:Notify('Failed to copy config: ' .. err, nil, nil, 'error')
-			end
-
-			clipboard(encoded)
-			self.Library:Notify('Copied current settings to clipboard')
-		end)
-
-		section:AddInput('SaveManager_ImportText', { Text = 'Paste config', Placeholder = 'Paste a copied config here', ClearTextOnFocus = false })
-		section:AddButton('Import config', function()
-			local success, err = self:Import(Options.SaveManager_ImportText.Value)
-			if not success then
-				return self.Library:Notify('Failed to import config: ' .. err, nil, nil, 'error')
-			end
-
-			Options.SaveManager_ImportText:SetValue('')
-			self.Library:Notify('Imported config')
-		end)
+					self.Library:Notify('Reset all settings to defaults')
+				end,
+			})
+		end
 
 		if isfile(self.Folder .. '/settings/autoload.txt') then
-			local name = readfile(self.Folder .. '/settings/autoload.txt')
-			SaveManager.AutoloadLabel:SetText('Current autoload config: ' .. name)
+			local read, name = pcall(readfile, self.Folder .. '/settings/autoload.txt')
+			if read then
+				SaveManager.AutoloadLabel:SetText('Current autoload config: ' .. name)
+			end
 		end
 
 		SaveManager:SetIgnoreIndexes({ 'SaveManager_ConfigList', 'SaveManager_ConfigName', 'SaveManager_ImportText', 'SaveManager_AutoSave' })
