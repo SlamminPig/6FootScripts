@@ -150,10 +150,13 @@ local ThemeManager = {} do
 	function ThemeManager:GetSavedFont()
 		local path = self.Folder .. '/themes/font.txt'
 		if isfile and isfile(path) then
-			local name = readfile(path)
-			if table.find(self:GetFonts(), name) then
+			local read, name = pcall(readfile, path)
+			if read and table.find(self:GetFonts(), name) then
 				return name
 			end
+		end
+		if type(self.DefaultFont) == 'string' and table.find(self:GetFonts(), self.DefaultFont) then
+			return self.DefaultFont
 		end
 		return 'Code'
 	end
@@ -261,7 +264,12 @@ local ThemeManager = {} do
 	end
 
 	function ThemeManager:SaveDefault(theme)
-		writefile(self.Folder .. '/themes/default.txt', theme)
+		if not pcall(writefile, self.Folder .. '/themes/default.txt', theme) then
+			self.Library:Notify('Failed to set default theme: write file error', nil, nil, 'error')
+			return false
+		end
+
+		return true
 	end
 
 	function ThemeManager:Delete(name)
@@ -285,13 +293,16 @@ local ThemeManager = {} do
 		groupbox:AddLabel('Outline color'):AddColorPicker('OutlineColor', { Default = self.Library.OutlineColor });
 		groupbox:AddLabel('Font color')	:AddColorPicker('FontColor', { Default = self.Library.FontColor });
 
-		groupbox:AddDropdown('ThemeManager_Font', { Text = 'Font', Values = self:GetFonts(), Default = self:GetSavedFont() })
+		local fontReady = false
+
+		groupbox:AddDropdown('ThemeManager_Font', { Text = 'Font', Values = self:GetFonts(), Default = self:GetSavedFont(), Searchable = true })
 		Options.ThemeManager_Font:OnChanged(function()
 			local name = Options.ThemeManager_Font.Value
-			if name and self.Library.SetFont and self.Library:SetFont(name) then
+			if name and self.Library.SetFont and self.Library:SetFont(name) and fontReady then
 				self:SaveFont(name)
 			end
 		end)
+		fontReady = true
 
 		local rainbowNames = {}
 		for _, part in ipairs(self.RainbowParts) do
@@ -327,10 +338,11 @@ local ThemeManager = {} do
 
 		groupbox:AddDivider()
 
-		groupbox:AddDropdown('ThemeManager_ThemeList', { Text = 'Theme list', Values = ThemesArray, Default = 1 })
-		groupbox:AddButton('Set as default', function()
-			self:SaveDefault(Options.ThemeManager_ThemeList.Value)
-			self.Library:Notify(string.format('Set default theme to %q', Options.ThemeManager_ThemeList.Value))
+		groupbox:AddDropdown('ThemeManager_ThemeList', { Text = 'Theme list', Values = ThemesArray, Default = 1, Searchable = true })
+		groupbox:AddButton('Set theme as default', function()
+			if self:SaveDefault(Options.ThemeManager_ThemeList.Value) then
+				self.Library:Notify(string.format('Set default theme to %q', Options.ThemeManager_ThemeList.Value))
+			end
 		end)
 
 		Options.ThemeManager_ThemeList:OnChanged(function()
@@ -397,10 +409,11 @@ local ThemeManager = {} do
 			Options.ThemeManager_CustomThemeList:SetValues(self:ReloadCustomThemes())
 			Options.ThemeManager_CustomThemeList:SetValue(nil)
 		end)
-		groupbox:AddButton('Set as default', function()
+		groupbox:AddButton('Set custom as default', function()
 			if Options.ThemeManager_CustomThemeList.Value ~= nil and Options.ThemeManager_CustomThemeList.Value ~= '' then
-				self:SaveDefault(Options.ThemeManager_CustomThemeList.Value)
-				self.Library:Notify(string.format('Set default theme to %q', Options.ThemeManager_CustomThemeList.Value))
+				if self:SaveDefault(Options.ThemeManager_CustomThemeList.Value) then
+					self.Library:Notify(string.format('Set default theme to %q', Options.ThemeManager_CustomThemeList.Value))
+				end
 			end
 		end)
 		groupbox:AddButton('Reset default', function()
@@ -440,9 +453,11 @@ local ThemeManager = {} do
 		local path = self.Folder .. '/themes/' .. fileName
 		if not isfile(path) then return nil end
 
-		local data = readfile(path)
+		local read, data = pcall(readfile, path)
+		if not read then return nil end
+
 		local success, decoded = pcall(httpService.JSONDecode, httpService, data)
-		
+
 		return success and decoded or nil
 	end
 
@@ -461,19 +476,26 @@ local ThemeManager = {} do
 			end
 		end
 
-		writefile(self.Folder .. '/themes/' .. file .. '.json', httpService:JSONEncode(theme))
+		if not pcall(writefile, self.Folder .. '/themes/' .. file .. '.json', httpService:JSONEncode(theme)) then
+			self.Library:Notify('Failed to save theme: write file error', nil, nil, 'error')
+			return nil
+		end
+
 		self.Library:Notify(string.format('Saved custom theme %q', file), 3)
 
 		return file
 	end
 
 	function ThemeManager:ReloadCustomThemes()
-		local list = listfiles(self.Folder .. '/themes')
+		local success, list = pcall(listfiles, self.Folder .. '/themes')
 		local out = {}
+
+		if not success or type(list) ~= 'table' then
+			return out
+		end
 
 		for i = 1, #list do
 			local file = list[i]
-			-- This grabs everything after the last slash and before .json
 			local name = file:match('([^\\/]+)%.json$')
 			if name then
 				table.insert(out, name)
@@ -489,10 +511,6 @@ local ThemeManager = {} do
 
 	function ThemeManager:BuildFolderTree()
 		local paths = {}
-
-		-- build the entire tree if a path is like some-hub/phantom-forces
-		-- makefolder builds the entire tree on Synapse X but not other exploits
-
 		local parts = self.Folder:split('/')
 		for idx = 1, #parts do
 			paths[#paths + 1] = table.concat(parts, '/', 1, idx)
@@ -503,7 +521,7 @@ local ThemeManager = {} do
 		for i = 1, #paths do
 			local str = paths[i]
 			if not isfolder(str) then
-				makefolder(str)
+				pcall(makefolder, str)
 			end
 		end
 	end
