@@ -34,6 +34,7 @@ local ScreenGui = Instance.new('ScreenGui');
 ProtectGui(ScreenGui);
 
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Global;
+ScreenGui.ResetOnSpawn = false;
 ScreenGui.Parent = GetHUI();
 
 local Toggles = {};
@@ -197,6 +198,7 @@ local function AddListener(Object, Field, Func)
 				if Library.NotifyOnError then
 					Library:SafeCallback(Listener, ...);
 				else
+					Elevate();
 					local Success, Error = pcall(Listener, ...);
 					if not Success then
 						Library:LogError(Error);
@@ -1806,14 +1808,30 @@ do
 				Library:AttemptSave()
 			end)
 
+			local function CopyText(Text, Message)
+				local Clipboard = setclipboard or toclipboard
+
+				if not Clipboard then
+					return Library:Notify('Your executor cannot copy to the clipboard', 3, nil, 'error')
+				end
+
+				local Success = pcall(Clipboard, Text)
+
+				Elevate()
+
+				if not Success then
+					return Library:Notify('Failed to copy to the clipboard', 3, nil, 'error')
+				end
+
+				Library:Notify(Message, 2)
+			end
+
 			ContextMenu:AddOption('Copy HEX', function()
-				pcall(setclipboard, ColorPicker.Value:ToHex())
-				Library:Notify('Copied hex code to clipboard!', 2)
+				CopyText(ColorPicker.Value:ToHex(), 'Copied hex code to clipboard!')
 			end)
 
 			ContextMenu:AddOption('Copy RGB', function()
-				pcall(setclipboard, table.concat({ math.round(ColorPicker.Value.R * 255), math.round(ColorPicker.Value.G * 255), math.round(ColorPicker.Value.B * 255) }, ', '))
-				Library:Notify('Copied RGB values to clipboard!', 2)
+				CopyText(table.concat({ math.round(ColorPicker.Value.R * 255), math.round(ColorPicker.Value.G * 255), math.round(ColorPicker.Value.B * 255) }, ', '), 'Copied RGB values to clipboard!')
 			end)
 
 		end
@@ -3154,6 +3172,91 @@ local function EnsureFolder(Path)
 	end;
 end;
 
+local function CreateRepeater(Anchor, Nudge, Blocked)
+	local Version = 0;
+	local Repeater = {};
+
+	local function Press(Direction)
+		if Nudge(Direction) then
+			Library:AttemptSave();
+		end;
+	end;
+
+	local function Hold(Input, Direction)
+		Version = Version + 1;
+
+		local Mine = Version;
+		local Start = Input.Position;
+		local Scroller = Anchor:FindFirstAncestorWhichIsA('ScrollingFrame');
+		local Canvas = Scroller and Scroller.CanvasPosition;
+
+		task.wait(0.4);
+
+		if Mine ~= Version or Library.Unloaded or not IsPointerHeld(Input) then
+			return;
+		end;
+
+		if Input.UserInputType == Enum.UserInputType.Touch then
+			if (Input.Position - Start).Magnitude > 10 or (Scroller and (Scroller.CanvasPosition - Canvas).Magnitude > 2) then
+				return;
+			end;
+
+			Library.CancelPendingTap();
+		end;
+
+		Elevate();
+
+		if Scroller then
+			Scroller.ScrollingEnabled = false;
+		end;
+
+		local Delay = 0.12;
+		local Changed = false;
+
+		while Mine == Version and not Library.Unloaded and IsPointerHeld(Input) do
+			if not Nudge(Direction) then
+				break;
+			end;
+
+			Changed = true;
+			task.wait(Delay);
+			Delay = math.max(Delay * 0.92, 0.03);
+		end;
+
+		Elevate();
+
+		if Scroller then
+			Scroller.ScrollingEnabled = true;
+		end;
+
+		if Changed then
+			Library:AttemptSave();
+		end;
+	end;
+
+	function Repeater.Bind(Outer, Direction)
+		Outer.InputBegan:Connect(function(Input)
+			if Blocked and Blocked() then
+				return;
+			end;
+
+			if Input.UserInputType == Enum.UserInputType.MouseButton1 and not Library:MouseIsOverOpenedFrame() then
+				Press(Direction);
+				Hold(Input, Direction);
+			elseif Input.UserInputType == Enum.UserInputType.Touch and not Library:MouseIsOverOpenedFrame(Input) then
+				TrackTap(Input, Outer:FindFirstAncestorWhichIsA('ScrollingFrame'), function()
+					Version = Version + 1;
+					Press(Direction);
+				end);
+
+				Hold(Input, Direction);
+			end;
+		end);
+	end;
+
+	return Repeater;
+end;
+
 local BaseGroupbox = {};
 
 do
@@ -3384,25 +3487,6 @@ do
 		end
 
 		local function InitEvents(Button)
-			local function WaitForEvent(event, timeout, validator)
-				local bindable = Instance.new('BindableEvent')
-				local connection = event:Once(function(...)
-
-					if type(validator) == 'function' and validator(...) then
-						bindable:Fire(true)
-					else
-						bindable:Fire(false)
-					end
-				end)
-				task.delay(timeout, function()
-					connection:Disconnect()
-					bindable:Fire(false)
-				end)
-				local result = bindable.Event:Wait()
-				bindable:Destroy()
-				return result
-			end
-
 			local function ValidateClick(Input)
 				if Library:MouseIsOverOpenedFrame(Input) then
 					return false
@@ -3417,29 +3501,39 @@ do
 				end
 			end
 
-			local function Press()
-				if Button.Locked then return end
+			local function ResetConfirm()
+				Button.Armed = nil
 
+				Library:RemoveFromRegistry(Button.Label)
+				Library:AddToRegistry(Button.Label, { TextColor3 = 'FontColor' })
+
+				Button.Label.TextColor3 = Library.FontColor
+				Button.Label.Text = Button.Text
+			end
+
+			local function Press()
 				if Button.DoubleClick then
+					if Button.Armed and os.clock() - Button.Armed < 1 then
+						ResetConfirm()
+						Library:SafeCallback(Button.Func)
+						return
+					end
+
+					local Stamp = os.clock()
+					Button.Armed = Stamp
+
 					Library:RemoveFromRegistry(Button.Label)
 					Library:AddToRegistry(Button.Label, { TextColor3 = 'AccentColor' })
 
 					Button.Label.TextColor3 = Library.AccentColor
 					Button.Label.Text = 'Are you sure?'
-					Button.Locked = true
 
-					local clicked = WaitForEvent(Button.Outer.InputBegan, 0.5, ValidateClick)
-
-					Library:RemoveFromRegistry(Button.Label)
-					Library:AddToRegistry(Button.Label, { TextColor3 = 'FontColor' })
-
-					Button.Label.TextColor3 = Library.FontColor
-					Button.Label.Text = Button.Text
-					task.defer(rawset, Button, 'Locked', false)
-
-					if clicked then
-						Library:SafeCallback(Button.Func)
-					end
+					task.delay(1, function()
+						if Button.Armed == Stamp and not Library.Unloaded then
+							Elevate()
+							ResetConfirm()
+						end
+					end)
 
 					return
 				end
@@ -4035,6 +4129,26 @@ do
 			Library:AttemptSave();
 		end;
 
+		function Toggle:Click()
+			ClickToggle();
+		end;
+
+		function Toggle:Pin(Text)
+			if Library.PinToDock then
+				Library.PinToDock(Toggle, Text);
+			end;
+
+			return Toggle;
+		end;
+
+		function Toggle:Unpin()
+			if Library.UnpinFromDock then
+				Library.UnpinFromDock(Toggle);
+			end;
+
+			return Toggle;
+		end;
+
 		function Toggle:SetValue(Bool)
 			Elevate();
 			Bool = (not not Bool);
@@ -4132,12 +4246,25 @@ do
 			Groupbox:AddBlank(3);
 		end
 
+		local SliderHolder = nil;
+		local StepWidth = Library.IsMobile and 28 or 20;
+
+		if Info.Buttons then
+			SliderHolder = Library:Create('Frame', {
+				BackgroundTransparency = 1;
+				Size = UDim2.new(1, -4, 0, Library.IsMobile and Library.ElementHeight or Library.ToggleSize);
+				ZIndex = 5;
+				Parent = Container;
+			});
+		end;
+
 		local SliderOuter = Library:Create('Frame', {
 			BackgroundColor3 = Color3.new(0, 0, 0);
 			BorderColor3 = Color3.new(0, 0, 0);
-			Size = UDim2.new(1, -4, 0, Library.ToggleSize);
+			Position = SliderHolder and UDim2.new(0, StepWidth + 3, 0, 0) or UDim2.new(0, 0, 0, 0);
+			Size = SliderHolder and UDim2.new(1, -(StepWidth + 3) * 2, 1, 0) or UDim2.new(1, -4, 0, Library.ToggleSize);
 			ZIndex = 5;
-			Parent = Container;
+			Parent = SliderHolder or Container;
 		});
 
 		SliderOuter:GetPropertyChangedSignal('AbsoluteSize'):Connect(function()
@@ -4476,6 +4603,77 @@ do
 			end;
 		end);
 
+		if SliderHolder then
+			local StepSize = math.abs(tonumber(Info.Step) or 1);
+
+			if StepSize == 0 then
+				StepSize = 1;
+			end;
+
+			local function Nudge(Direction)
+				local Number = Round(math.clamp(Slider.Value + Direction * StepSize, Slider.Min, Slider.Max));
+
+				if Number == nil or Number == Slider.Value then
+					return false;
+				end;
+
+				Slider:SetValue(Number);
+
+				return true;
+			end;
+
+			local Repeater = CreateRepeater(SliderHolder, Nudge, function()
+				return Editing;
+			end);
+
+			local function CreateStepButton(Text, Position, Direction)
+				local Outer = Library:Create('Frame', {
+					BackgroundColor3 = Color3.new(0, 0, 0);
+					BorderColor3 = Color3.new(0, 0, 0);
+					Position = Position;
+					Size = UDim2.new(0, StepWidth, 1, 0);
+					ZIndex = 5;
+					Parent = SliderHolder;
+				});
+
+				Library:AddToRegistry(Outer, {
+					BorderColor3 = 'Black';
+				});
+
+				local Inner = Library:Create('Frame', {
+					BackgroundColor3 = Library.MainColor;
+					BorderColor3 = Library.OutlineColor;
+					BorderMode = Enum.BorderMode.Inset;
+					Size = UDim2.new(1, 0, 1, 0);
+					ZIndex = 6;
+					Parent = Outer;
+				});
+
+				Library:AddToRegistry(Inner, {
+					BackgroundColor3 = 'MainColor';
+					BorderColor3 = 'OutlineColor';
+				});
+
+				Library:CreateLabel({
+					Size = UDim2.new(1, 0, 1, 0);
+					TextSize = 14;
+					Text = Text;
+					ZIndex = 7;
+					Parent = Inner;
+				});
+
+				Library:OnHighlight(Outer, Outer,
+					{ BorderColor3 = 'AccentColor' },
+					{ BorderColor3 = 'Black' }
+				);
+
+				Repeater.Bind(Outer, Direction);
+			end;
+
+			CreateStepButton('-', UDim2.new(0, 0, 0, 0), -1);
+			CreateStepButton('+', UDim2.new(1, -StepWidth, 0, 0), 1);
+		end;
+
 		Slider:Display();
 		Groupbox:AddBlank(Info.BlankSize or 6);
 		Groupbox:Resize();
@@ -4485,6 +4683,392 @@ do
 		Options[Idx] = Slider;
 
 		return Slider;
+	end;
+
+	function Funcs:AddSegmented(Idx, Info)
+		assert(type(Info) == 'table' and type(Info.Values) == 'table' and #Info.Values >= 2, 'AddSegmented: Missing value list.');
+
+		local Segmented = {
+			Values = Info.Values;
+			Value = nil;
+			Type = 'Segmented';
+			Callback = Info.Callback or function(Value) end;
+		};
+
+		local Groupbox = self;
+		local Container = Groupbox.Container;
+		local Count = #Info.Values;
+		local Gap = 3;
+
+		if table.find(Info.Values, Info.Default) then
+			Segmented.Value = Info.Default;
+		elseif type(Info.Default) == 'number' and Info.Values[Info.Default] ~= nil then
+			Segmented.Value = Info.Values[Info.Default];
+		else
+			Segmented.Value = Info.Values[1];
+		end;
+
+		if Info.Text and not Info.Compact then
+			Library:CreateLabel({
+				Size = UDim2.new(1, 0, 0, 10);
+				TextSize = 14;
+				Text = Info.Text;
+				TextXAlignment = Enum.TextXAlignment.Left;
+				TextYAlignment = Enum.TextYAlignment.Bottom;
+				ZIndex = 5;
+				Parent = Container;
+			});
+
+			Groupbox:AddBlank(3);
+		end;
+
+		local Holder = Library:Create('Frame', {
+			BackgroundTransparency = 1;
+			Size = UDim2.new(1, -4, 0, Library.ElementHeight);
+			ZIndex = 5;
+			Parent = Container;
+		});
+
+		local Cells = {};
+
+		function Segmented:Display()
+			for _, Cell in ipairs(Cells) do
+				local Selected = Cell.Value == Segmented.Value;
+
+				Cell.Label.TextColor3 = Selected and Library.AccentColor or Library.FontColor;
+				Cell.Inner.BorderColor3 = Selected and Library.AccentColor or Library.OutlineColor;
+				Cell.Inner.BackgroundColor3 = Selected and Library.BackgroundColor or Library.MainColor;
+
+				Library.RegistryMap[Cell.Label].Properties.TextColor3 = Selected and 'AccentColor' or 'FontColor';
+				Library.RegistryMap[Cell.Inner].Properties.BorderColor3 = Selected and 'AccentColor' or 'OutlineColor';
+				Library.RegistryMap[Cell.Inner].Properties.BackgroundColor3 = Selected and 'BackgroundColor' or 'MainColor';
+			end;
+		end;
+
+		function Segmented:SetValue(Value)
+			Elevate();
+
+			if type(Value) == 'number' and Segmented.Values[Value] ~= nil and not table.find(Segmented.Values, Value) then
+				Value = Segmented.Values[Value];
+			end;
+
+			if not table.find(Segmented.Values, Value) then
+				return;
+			end;
+
+			Segmented.Value = Value;
+			Segmented:Display();
+
+			Library:UpdateDependencyBoxes();
+			Library:SafeCallback(Segmented.Callback, Segmented.Value);
+			Library:SafeCallback(Segmented.Changed, Segmented.Value);
+		end;
+
+		function Segmented:OnChanged(Func)
+			local Connection = AddListener(Segmented, 'Changed', Func);
+			Func(Segmented.Value);
+			return Connection;
+		end;
+
+		for Index, Value in ipairs(Info.Values) do
+			local Outer = Library:Create('Frame', {
+				BackgroundColor3 = Color3.new(0, 0, 0);
+				BorderColor3 = Color3.new(0, 0, 0);
+				Position = UDim2.new((Index - 1) / Count, (Index - 1) * Gap / Count, 0, 0);
+				Size = UDim2.new(1 / Count, -Gap * (Count - 1) / Count, 1, 0);
+				ZIndex = 5;
+				Parent = Holder;
+			});
+
+			Library:AddToRegistry(Outer, {
+				BorderColor3 = 'Black';
+			});
+
+			local Inner = Library:Create('Frame', {
+				BackgroundColor3 = Library.MainColor;
+				BorderColor3 = Library.OutlineColor;
+				BorderMode = Enum.BorderMode.Inset;
+				Size = UDim2.new(1, 0, 1, 0);
+				ZIndex = 6;
+				Parent = Outer;
+			});
+
+			Library:AddToRegistry(Inner, {
+				BackgroundColor3 = 'MainColor';
+				BorderColor3 = 'OutlineColor';
+			});
+
+			local Label = Library:CreateLabel({
+				Position = UDim2.fromOffset(2, 0);
+				Size = UDim2.new(1, -4, 1, 0);
+				TextSize = 14;
+				Text = tostring(Value);
+				TextTruncate = Enum.TextTruncate.AtEnd;
+				ZIndex = 7;
+				Parent = Inner;
+			});
+
+			Library:OnHighlight(Outer, Outer,
+				{ BorderColor3 = 'AccentColor' },
+				{ BorderColor3 = 'Black' }
+			);
+
+			local function Pick()
+				if Segmented.Value ~= Value then
+					Segmented:SetValue(Value);
+					Library:AttemptSave();
+				end;
+			end;
+
+			Outer.InputBegan:Connect(function(Input)
+				if Input.UserInputType == Enum.UserInputType.MouseButton1 and not Library:MouseIsOverOpenedFrame() then
+					Pick();
+				elseif Input.UserInputType == Enum.UserInputType.Touch and not Library:MouseIsOverOpenedFrame(Input) then
+					TrackTap(Input, Outer:FindFirstAncestorWhichIsA('ScrollingFrame'), Pick);
+				end;
+			end);
+
+			table.insert(Cells, { Value = Value; Inner = Inner; Label = Label });
+		end;
+
+		if type(Info.Tooltip) == 'string' then
+			Library:AddToolTip(Info.Tooltip, Holder)
+		end
+
+		Segmented:Display();
+		Groupbox:AddBlank(Info.BlankSize or 5);
+		Groupbox:Resize();
+
+		RegisterSearch(Groupbox, Info.Text, Holder);
+
+		Options[Idx] = Segmented;
+
+		Library:UpdateDependencyBoxes();
+
+		return Segmented;
+	end;
+
+	function Funcs:AddStepper(Idx, Info)
+		assert(type(Info) == 'table', 'AddStepper: Missing info table.');
+
+		local StepSize = math.abs(tonumber(Info.Step) or 1);
+
+		if StepSize == 0 then
+			StepSize = 1;
+		end;
+
+		local Decimals = tonumber(Info.Rounding) or #((string.format('%.6f', StepSize):gsub('0+$', '')):match('%.(%d+)$') or '');
+
+		local Stepper = {
+			Value = 0;
+			Min = tonumber(Info.Min) or -math.huge;
+			Max = tonumber(Info.Max) or math.huge;
+			Step = StepSize;
+			Type = 'Stepper';
+			Callback = Info.Callback or function(Value) end;
+		};
+
+		local Groupbox = self;
+		local Container = Groupbox.Container;
+		local ButtonWidth = Library.ElementHeight + 8;
+
+		local function Fit(Number)
+			Number = math.clamp(Number, Stepper.Min, Stepper.Max);
+
+			return tonumber(string.format('%.' .. math.clamp(math.floor(Decimals), 0, 6) .. 'f', Number)) or Number;
+		end;
+
+		Stepper.Value = Fit(Library:ParseNumber(Info.Default) or math.max(Stepper.Min, 0));
+
+		if Info.Text and not Info.Compact then
+			Library:CreateLabel({
+				Size = UDim2.new(1, 0, 0, 10);
+				TextSize = 14;
+				Text = Info.Text;
+				TextXAlignment = Enum.TextXAlignment.Left;
+				TextYAlignment = Enum.TextYAlignment.Bottom;
+				ZIndex = 5;
+				Parent = Container;
+			});
+
+			Groupbox:AddBlank(3);
+		end;
+
+		local Holder = Library:Create('Frame', {
+			BackgroundTransparency = 1;
+			Size = UDim2.new(1, -4, 0, Library.ElementHeight);
+			ZIndex = 5;
+			Parent = Container;
+		});
+
+		local function CreatePart(Position, Size, Text, TextSize)
+			local Outer = Library:Create('Frame', {
+				BackgroundColor3 = Color3.new(0, 0, 0);
+				BorderColor3 = Color3.new(0, 0, 0);
+				Position = Position;
+				Size = Size;
+				ZIndex = 5;
+				Parent = Holder;
+			});
+
+			Library:AddToRegistry(Outer, {
+				BorderColor3 = 'Black';
+			});
+
+			local Inner = Library:Create('Frame', {
+				BackgroundColor3 = Library.MainColor;
+				BorderColor3 = Library.OutlineColor;
+				BorderMode = Enum.BorderMode.Inset;
+				Size = UDim2.new(1, 0, 1, 0);
+				ZIndex = 6;
+				Parent = Outer;
+			});
+
+			Library:AddToRegistry(Inner, {
+				BackgroundColor3 = 'MainColor';
+				BorderColor3 = 'OutlineColor';
+			});
+
+			local Label = Library:CreateLabel({
+				Size = UDim2.new(1, 0, 1, 0);
+				TextSize = TextSize;
+				Text = Text;
+				TextTruncate = Enum.TextTruncate.AtEnd;
+				ZIndex = 7;
+				Parent = Inner;
+			});
+
+			Library:OnHighlight(Outer, Outer,
+				{ BorderColor3 = 'AccentColor' },
+				{ BorderColor3 = 'Black' }
+			);
+
+			return Outer, Inner, Label;
+		end;
+
+		local MinusOuter = CreatePart(UDim2.new(0, 0, 0, 0), UDim2.new(0, ButtonWidth, 1, 0), '-', 16);
+		local ValueOuter, ValueInner, ValueLabel = CreatePart(UDim2.new(0, ButtonWidth + 3, 0, 0), UDim2.new(1, -(ButtonWidth + 3) * 2, 1, 0), '', 14);
+		local PlusOuter = CreatePart(UDim2.new(1, -ButtonWidth, 0, 0), UDim2.new(0, ButtonWidth, 1, 0), '+', 16);
+
+		function Stepper:Display()
+			local Text = DisplayNumber(Stepper.Value) .. (Info.Suffix or '');
+
+			if Info.Compact and Info.Text then
+				Text = Info.Text .. ': ' .. Text;
+			end;
+
+			ValueLabel.Text = Text;
+		end;
+
+		function Stepper:SetValue(Value)
+			Elevate();
+
+			local Number = Library:ParseNumber(Value);
+
+			if not Number or Number ~= Number then
+				return;
+			end;
+
+			Stepper.Value = Fit(Number);
+			Stepper:Display();
+
+			Library:SafeCallback(Stepper.Callback, Stepper.Value);
+			Library:SafeCallback(Stepper.Changed, Stepper.Value);
+		end;
+
+		function Stepper:SetMin(Value)
+			Stepper.Min = tonumber(Value) or Stepper.Min;
+			Stepper:SetValue(Stepper.Value);
+		end;
+
+		function Stepper:SetMax(Value)
+			Stepper.Max = tonumber(Value) or Stepper.Max;
+			Stepper:SetValue(Stepper.Value);
+		end;
+
+		function Stepper:OnChanged(Func)
+			local Connection = AddListener(Stepper, 'Changed', Func);
+			Func(Stepper.Value);
+			return Connection;
+		end;
+
+		local function Nudge(Direction)
+			local Number = Fit(Stepper.Value + Direction * Stepper.Step);
+
+			if Number ~= Stepper.Value then
+				Stepper:SetValue(Number);
+				return true;
+			end;
+
+			return false;
+		end;
+
+		local Editing = false;
+
+		local Repeater = CreateRepeater(Holder, Nudge, function()
+			return Editing;
+		end);
+
+		Repeater.Bind(MinusOuter, -1);
+		Repeater.Bind(PlusOuter, 1);
+
+		local function OpenEditor()
+			if Editing or Library.IsMobile and Library.PickerOpen then
+				return;
+			end;
+
+			Editing = true;
+
+			local Box = Library:Create('TextBox', {
+				BackgroundColor3 = Library.MainColor;
+				BorderSizePixel = 0;
+				ClearTextOnFocus = false;
+				Font = Library.Font;
+				Size = UDim2.new(1, 0, 1, 0);
+				Text = PlainNumber(Stepper.Value);
+				TextColor3 = Library.FontColor;
+				TextSize = 14;
+				ZIndex = 10;
+				Parent = ValueInner;
+			});
+
+			Library:ApplyTextStroke(Box);
+			Box:CaptureFocus();
+
+			Box.FocusLost:Connect(function()
+				local Number = Library:ParseNumber(Box.Text);
+
+				Box:Destroy();
+				Editing = false;
+
+				if Number then
+					Stepper:SetValue(Number);
+					Library:AttemptSave();
+				end;
+			end);
+		end;
+
+		ValueOuter.InputBegan:Connect(function(Input)
+			if Input.UserInputType == Enum.UserInputType.MouseButton1 and not Library:MouseIsOverOpenedFrame() then
+				OpenEditor();
+			elseif Input.UserInputType == Enum.UserInputType.Touch and not Library:MouseIsOverOpenedFrame(Input) then
+				TrackTap(Input, ValueOuter:FindFirstAncestorWhichIsA('ScrollingFrame'), OpenEditor);
+			end;
+		end);
+
+		if type(Info.Tooltip) == 'string' then
+			Library:AddToolTip(Info.Tooltip, ValueOuter)
+		end
+
+		Stepper:Display();
+		Groupbox:AddBlank(Info.BlankSize or 5);
+		Groupbox:Resize();
+
+		RegisterSearch(Groupbox, Info.Text, Holder);
+
+		Options[Idx] = Stepper;
+
+		return Stepper;
 	end;
 
 	function Funcs:AddProgressBar(Idx, Info)
@@ -4783,6 +5367,24 @@ do
 
 		local Rows = {};
 
+		local function GetKindColor(Kind)
+			if type(Kind) ~= 'string' or Kind == '' then
+				return nil;
+			end;
+
+			if Kind:sub(1, 1) == '#' then
+				local Success, Color = pcall(Color3.fromHex, Kind);
+
+				return Success and typeof(Color) == 'Color3' and Color or nil;
+			end;
+
+			if Kind:lower() == 'accent' then
+				return Library.AccentColor, true;
+			end;
+
+			return type(Library.NotifyColors) == 'table' and Library.NotifyColors[Kind:lower()] or nil;
+		end;
+
 		local function Render()
 			Elevate();
 
@@ -4833,6 +5435,25 @@ do
 					Parent = Row;
 				});
 
+				local KindColor, IsAccent = GetKindColor(Entry.Kind);
+
+				if KindColor then
+					local Bar = Library:Create('Frame', {
+						BackgroundColor3 = KindColor;
+						BorderSizePixel = 0;
+						Position = UDim2.fromOffset(1, 2);
+						Size = UDim2.new(0, 2, 1, -5);
+						ZIndex = 9;
+						Parent = Row;
+					});
+
+					if IsAccent then
+						Library:AddToRegistry(Bar, {
+							BackgroundColor3 = 'AccentColor';
+						});
+					end;
+				end;
+
 				if Index < #Box.Entries then
 					local Line = Library:Create('Frame', {
 						AnchorPoint = Vector2.new(0, 1);
@@ -4864,7 +5485,7 @@ do
 			local List = {};
 
 			for _, Entry in ipairs(Box.Entries) do
-				table.insert(List, { Time = Entry.Time; Text = Entry.Text; SubText = Entry.SubText });
+				table.insert(List, { Time = Entry.Time; Text = Entry.Text; SubText = Entry.SubText; Kind = Entry.Kind });
 			end;
 
 			local Success, Encoded = pcall(HttpService.JSONEncode, HttpService, List);
@@ -4894,6 +5515,7 @@ do
 						Time = tonumber(Entry.Time);
 						Text = Entry.Text;
 						SubText = type(Entry.SubText) == 'string' and Entry.SubText or nil;
+						Kind = type(Entry.Kind) == 'string' and Entry.Kind or nil;
 					});
 				end;
 
@@ -4903,11 +5525,18 @@ do
 			end;
 		end;
 
-		function Box:Add(Text, SubText)
+		function Box:Add(Text, SubText, Kind)
+			if typeof(Kind) == 'Color3' then
+				Kind = '#' .. Kind:ToHex();
+			elseif type(Kind) ~= 'string' or Kind == '' then
+				Kind = nil;
+			end;
+
 			local Entry = {
 				Time = os.time();
 				Text = tostring(Text == nil and '' or Text);
 				SubText = SubText ~= nil and tostring(SubText) or nil;
+				Kind = Kind;
 			};
 
 			table.insert(Box.Entries, 1, Entry);
@@ -5104,11 +5733,11 @@ do
 
 		local ItemList = Library:CreateLabel({
 			Position = UDim2.new(0, 5, 0, 0);
-			Size = UDim2.new(1, -5, 1, 0);
+			Size = UDim2.new(1, -23, 1, 0);
 			TextSize = 14;
 			Text = '--';
 			TextXAlignment = Enum.TextXAlignment.Left;
-			TextWrapped = true;
+			TextTruncate = Enum.TextTruncate.AtEnd;
 			ZIndex = 7;
 			Parent = DropdownInner;
 		});
@@ -5580,7 +6209,7 @@ do
 				local nTable = {};
 
 				for Value, Bool in next, (type(Val) == 'table' and Val or {}) do
-					if table.find(Dropdown.Values, Value) then
+					if Bool and table.find(Dropdown.Values, Value) then
 						nTable[Value] = true
 					end;
 				end;
@@ -6351,10 +6980,7 @@ local function SaveUISettings()
 	if not UISettingsFile or not writefile then
 		return;
 	end;
-	local Folder = UISettingsFile:match('^(.*)/[^/]*$');
-	if Folder and isfolder and makefolder and not isfolder(Folder) then
-		pcall(makefolder, Folder);
-	end;
+	EnsureFolder(UISettingsFile);
 	pcall(writefile, UISettingsFile, HttpService:JSONEncode(UISettings));
 end;
 
@@ -7401,6 +8027,24 @@ function Library:SetFont(Font)
 		Panel:Remeasure();
 	end;
 
+	local Window = Library.Window;
+
+	if Window then
+		for _, Tab in next, Window.Tabs do
+			if type(Tab.UpdateWidth) == 'function' then
+				Tab:UpdateWidth();
+			end;
+		end;
+
+		Window:SetWindowTitle(Window.Title);
+	end;
+
+	if Library.WatermarkText and Library.WatermarkText.Text ~= '' then
+		ApplyWatermarkText(Library.WatermarkText.Text);
+	end;
+
+	Library:ResizeKeybindFrame();
+
 	return true;
 end;
 
@@ -7719,6 +8363,11 @@ function Library:CreateWindow(...)
 			Parent = TabButton;
 		});
 
+		function Tab:UpdateWidth()
+			Elevate();
+			TabButton.Size = UDim2.new(0, Library:GetTextBounds(Name, Library.Font, 16) + 8 + 4, 0.85, 0);
+		end;
+
 		local Blocker = Library:Create('Frame', {
 			BackgroundColor3 = Library.MainColor;
 			BorderSizePixel = 0;
@@ -7801,7 +8450,7 @@ function Library:CreateWindow(...)
 				SidesValues.Left = ChangeTick;
 				task.wait(0.15);
 
-				if SidesValues.Left == ChangeTick then
+				if SidesValues.Left == ChangeTick and not Library.PickerOpen then
 					Library.CanDrag = true;
 				end
 			end);
@@ -7813,7 +8462,7 @@ function Library:CreateWindow(...)
 				SidesValues.Right = ChangeTick;
 				task.wait(0.15);
 
-				if SidesValues.Right == ChangeTick then
+				if SidesValues.Right == ChangeTick and not Library.PickerOpen then
 					Library.CanDrag = true;
 				end
 			end);
@@ -8956,8 +9605,8 @@ function Library:CreateWindow(...)
 					CursorOutline.PointC = Cursor.PointC
 					if not (Toggled and ScreenGui.Parent and Library.ShowCustomCursor) then
 						InputService.MouseIconEnabled = OldMouseIconState
-						Cursor:Destroy()
-						CursorOutline:Destroy()
+						pcall(Cursor.Remove or Cursor.Destroy, Cursor)
+						pcall(CursorOutline.Remove or CursorOutline.Destroy, CursorOutline)
 						RunService:UnbindFromRenderStep("LinoriaCursor")
 					end
 				end)
@@ -9201,6 +9850,7 @@ function Library:CreateWindow(...)
 			{ ToggleUIOuter, ToggleUIButton, ToggleUIInner, ToggleUIFill };
 			{ LockUIOuter, LockUIButton, LockUIInner, LockUIFill };
 		};
+		local DockPins = {};
 		local DockHidden = false;
 		local DockIdle = false;
 		local DockBusy = false;
@@ -9266,6 +9916,10 @@ function Library:CreateWindow(...)
 			ToggleUIOuter.Visible = not Hidden;
 			LockUIOuter.Visible = not Hidden;
 
+			for _, Pin in ipairs(DockPins) do
+				Pin.Outer.Visible = not Hidden;
+			end;
+
 			GripOuter.Size = Hidden and UDim2.fromOffset(30, 30) or UDim2.fromOffset(100, 26);
 			GripButton.Text = Hidden and '+' or 'Hide';
 			DockHidden = Hidden;
@@ -9277,6 +9931,102 @@ function Library:CreateWindow(...)
 			end;
 
 			KeepDockOnScreen();
+		end;
+
+		Library.MaxPins = 3;
+
+		function Library.UnpinFromDock(Toggle)
+			Elevate();
+
+			if type(Toggle) ~= 'table' then
+				Toggle = Toggles[Toggle];
+			end;
+
+			for Index, Pin in ipairs(DockPins) do
+				if Pin.Toggle == Toggle then
+					table.remove(DockPins, Index);
+
+					local Part = table.find(DockParts, Pin.Parts);
+
+					if Part then
+						table.remove(DockParts, Part);
+					end;
+
+					Pin.Connection:Disconnect();
+					Pin.Outer:Destroy();
+					Toggle.Pinned = false;
+
+					KeepDockOnScreen();
+
+					return true;
+				end;
+			end;
+
+			return false;
+		end;
+
+		function Library.PinToDock(Toggle, Text)
+			Elevate();
+
+			if type(Toggle) ~= 'table' then
+				Toggle = Toggles[Toggle];
+			end;
+
+			if type(Toggle) ~= 'table' or Toggle.Type ~= 'Toggle' then
+				return false;
+			end;
+
+			Text = tostring(Text or (Toggle.TextLabel and Toggle.TextLabel.Text) or 'Toggle');
+
+			for _, Pin in ipairs(DockPins) do
+				if Pin.Toggle == Toggle then
+					Pin.Button.Text = Text;
+					return true;
+				end;
+			end;
+
+			if #DockPins >= (tonumber(Library.MaxPins) or 3) then
+				return false;
+			end;
+
+			Library.PinOrder = (Library.PinOrder or 10) + 1;
+
+			local Outer, Button, Inner, Fill = CreateDockButton(Text, Library.PinOrder, 32);
+			local Pin = { Toggle = Toggle; Outer = Outer; Button = Button; Parts = { Outer, Button, Inner, Fill } };
+
+			Button.Position = UDim2.fromOffset(4, 0);
+			Button.Size = UDim2.new(1, -8, 1, 0);
+			Button.TextSize = 14;
+			Button.TextTruncate = Enum.TextTruncate.AtEnd;
+			Outer.Visible = not DockHidden;
+
+			Button.InputBegan:Connect(WakeDock);
+			Button.MouseButton1Click:Connect(function()
+				Elevate();
+				Toggle:Click();
+			end);
+
+			Pin.Connection = Toggle:OnChanged(function()
+				Elevate();
+
+				local Color = Toggle.Value and 'AccentColor' or 'FontColor';
+				local Registered = Library.RegistryMap[Button];
+
+				Button.TextColor3 = Library[Color];
+
+				if Registered then
+					Registered.Properties.TextColor3 = Color;
+				end;
+			end);
+
+			table.insert(DockPins, Pin);
+			table.insert(DockParts, Pin.Parts);
+			Toggle.Pinned = true;
+
+			RefreshDockLook(true);
+			KeepDockOnScreen();
+
+			return true;
 		end;
 
 		function Library.ApplySideDock()
@@ -9599,7 +10349,7 @@ function Library:GetDebugInfo()
 	Add('Toggles on (' .. #Enabled .. '): ' .. (#Enabled > 0 and table.concat(Enabled, ', ') or 'none'));
 
 	local Dropdowns = SortedKeys(Options, function(Object)
-		return Object.Type == 'Dropdown';
+		return Object.Type == 'Dropdown' or Object.Type == 'Segmented';
 	end);
 
 	if #Dropdowns > 0 then
@@ -9648,7 +10398,7 @@ function Library:GetDebugInfo()
 	end;
 
 	local Sliders = SortedKeys(Options, function(Object)
-		return Object.Type == 'Slider';
+		return Object.Type == 'Slider' or Object.Type == 'Stepper';
 	end);
 
 	if #Sliders > 0 then
@@ -9694,11 +10444,7 @@ function Library:SaveDebugInfo(Path)
 		Path = (Root and Root .. '/' or '') .. 'debug.txt';
 	end;
 
-	local Folder = Path:match('^(.*)/[^/]*$');
-
-	if Folder and isfolder and makefolder and not isfolder(Folder) then
-		pcall(makefolder, Folder);
-	end;
+	EnsureFolder(Path);
 
 	if not pcall(writefile, Path, Text) then
 		Library:Notify('Failed to save debug info', 3, nil, 'error');
