@@ -6559,6 +6559,7 @@ Library.NotifyColors = {
 	info = Color3.fromRGB(90, 160, 255);
 };
 Library.GroupboxCollapse = true;
+Library.GroupboxTitleAlign = 'Left';
 Library.DisabledColor = Color3.fromRGB(110, 110, 120);
 
 Library.DockFade = true;
@@ -8562,15 +8563,21 @@ function Library:CreateWindow(...)
 				BackgroundColor3 = 'AccentColor';
 			});
 
+			local TitleCentered = type(Library.GroupboxTitleAlign) == 'string' and Library.GroupboxTitleAlign:lower() == 'center';
+
 			local GroupboxLabel = Library:CreateLabel({
-				Size = UDim2.new(1, 0, 0, 18);
-				Position = UDim2.new(0, 4, 0, 2);
+				Size = TitleCentered and UDim2.new(1, -44, 0, 18) or UDim2.new(1, 0, 0, 18);
+				Position = TitleCentered and UDim2.new(0, 22, 0, 2) or UDim2.new(0, 4, 0, 2);
 				TextSize = 14;
 				Text = Info.Name;
-				TextXAlignment = Enum.TextXAlignment.Left;
+				TextXAlignment = TitleCentered and Enum.TextXAlignment.Center or Enum.TextXAlignment.Left;
 				ZIndex = 5;
 				Parent = BoxInner;
 			});
+
+			if TitleCentered then
+				GroupboxLabel.TextTruncate = Enum.TextTruncate.AtEnd;
+			end;
 
 			local Container = Library:Create('Frame', {
 				BackgroundTransparency = 1;
@@ -8652,7 +8659,7 @@ function Library:CreateWindow(...)
 				Groupbox:SetCollapsed(false);
 			end;
 
-			GroupboxLabel.InputBegan:Connect(function(Input)
+			local function TitleInput(Input)
 				if Library.GroupboxCollapse == false or Library:MouseIsOverOpenedFrame(Input) then
 					return;
 				end;
@@ -8664,7 +8671,13 @@ function Library:CreateWindow(...)
 						Groupbox:SetCollapsed(not Groupbox.Collapsed);
 					end);
 				end;
-			end);
+			end;
+
+			GroupboxLabel.InputBegan:Connect(TitleInput);
+
+			if TitleCentered then
+				CollapseMark.InputBegan:Connect(TitleInput);
+			end;
 
 			setmetatable(Groupbox, BaseGroupbox);
 
