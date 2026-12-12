@@ -108,7 +108,13 @@ local ThemeManager = {} do
 
 	function ThemeManager:LoadDefault()		
 		local theme = 'Default'
-		local content = isfile(self.Folder .. '/themes/default.txt') and readfile(self.Folder .. '/themes/default.txt')
+		local path = self.Folder .. '/themes/default.txt'
+		local read, content = pcall(function()
+			return isfile(path) and readfile(path)
+		end)
+		if not read then
+			content = nil
+		end
 
 		local isDefault = true
 		if content then
@@ -180,14 +186,18 @@ local ThemeManager = {} do
 		local legacy = self.Folder .. '/themes/rainbow.json'
 		if isfile and isfile(legacy) then
 			if not isfile(path) and writefile then
-				pcall(writefile, path, readfile(legacy))
+				pcall(function()
+					writefile(path, readfile(legacy))
+				end)
 			end
 			if delfile then
 				pcall(delfile, legacy)
 			end
 		end
 		if isfile and isfile(path) then
-			local ok, data = pcall(httpService.JSONDecode, httpService, readfile(path))
+			local ok, data = pcall(function()
+				return httpService:JSONDecode(readfile(path))
+			end)
 			if ok and type(data) == 'table' then
 				return type(data.parts) == 'table' and data.parts or {}, tonumber(data.speed) or 5
 			end
