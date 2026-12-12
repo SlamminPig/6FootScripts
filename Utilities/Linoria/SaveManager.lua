@@ -63,6 +63,27 @@ local SaveManager = {} do
 			end,
 		},
 
+		Segmented = {
+			Save = function(idx, object)
+				return { type = 'Segmented', idx = idx, value = object.Value }
+			end,
+			Load = function(idx, data)
+				if Options[idx] then
+					Options[idx]:SetValue(data.value)
+				end
+			end,
+		},
+		Stepper = {
+			Save = function(idx, object)
+				return { type = 'Stepper', idx = idx, value = object.Value }
+			end,
+			Load = function(idx, data)
+				if Options[idx] then
+					Options[idx]:SetValue(data.value)
+				end
+			end,
+		},
+
 		Input = {
 			Save = function(idx, object)
 				return { type = 'Input', idx = idx, text = object.Value }
@@ -164,6 +185,11 @@ local SaveManager = {} do
 
 		local name = type(self.AutoSaveName) == 'string' and self.AutoSaveName or 'autosave'
 		if isfile(self.Folder .. '/settings/' .. name .. '.json') then
+			if not self.AutoSaveWarned and self.Library then
+				self.AutoSaveWarned = true
+				self.Library:Notify('Autosave is on but no config is loaded. Load a config to keep your changes', 8, nil, 'warning')
+			end
+
 			return false
 		end
 
