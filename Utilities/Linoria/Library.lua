@@ -3283,6 +3283,28 @@ end;
 
 local DropHistories = {};
 
+local function ResolveKindColor(Kind)
+	if typeof(Kind) == 'Color3' then
+		return Kind, false;
+	end;
+
+	if type(Kind) ~= 'string' or Kind == '' then
+		return nil;
+	end;
+
+	if Kind:sub(1, 1) == '#' then
+		local Success, Color = pcall(Color3.fromHex, Kind);
+
+		return Success and typeof(Color) == 'Color3' and Color or nil, false;
+	end;
+
+	if Kind:lower() == 'accent' then
+		return Library.AccentColor, true;
+	end;
+
+	return type(Library.NotifyColors) == 'table' and Library.NotifyColors[Kind:lower()] or nil, false;
+end;
+
 local BaseGroupbox = {};
 
 do
@@ -5394,23 +5416,7 @@ do
 
 		local Rows = {};
 
-		local function GetKindColor(Kind)
-			if type(Kind) ~= 'string' or Kind == '' then
-				return nil;
-			end;
-
-			if Kind:sub(1, 1) == '#' then
-				local Success, Color = pcall(Color3.fromHex, Kind);
-
-				return Success and typeof(Color) == 'Color3' and Color or nil;
-			end;
-
-			if Kind:lower() == 'accent' then
-				return Library.AccentColor, true;
-			end;
-
-			return type(Library.NotifyColors) == 'table' and Library.NotifyColors[Kind:lower()] or nil;
-		end;
+		local GetKindColor = ResolveKindColor;
 
 		local HasTips = false;
 
@@ -6808,11 +6814,10 @@ function Library:Notify(Text, Time, SoundId, Kind)
 		NotifyCooldowns[Key] = os.clock();
 	end;
 
-	local KindColor = nil;
-	if typeof(Kind) == 'Color3' then
-		KindColor = Kind;
-	elseif type(Kind) == 'string' and type(Library.NotifyColors) == 'table' then
-		KindColor = Library.NotifyColors[Kind:lower()];
+	local KindColor, KindIsAccent = ResolveKindColor(Kind);
+
+	if KindIsAccent then
+		KindColor = nil;
 	end;
 
 	Text = tostring(Text);
@@ -8213,6 +8218,10 @@ function Library:SetFont(Font)
 			if type(Tab.UpdateWidth) == 'function' then
 				Tab:UpdateWidth();
 			end;
+
+			if type(Tab.Status) == 'table' and type(Tab.Status.Refresh) == 'function' then
+				Tab.Status:Refresh();
+			end;
 		end;
 
 		Window:SetWindowTitle(Window.Title);
@@ -8696,6 +8705,357 @@ function Library:CreateWindow(...)
 
 		function Tab:GetSides()
 			return { ["Left"] = LeftSide, ["Right"] = RightSide };
+		end;
+
+		function Tab:AddStatus(Info)
+			Elevate();
+
+			if Tab.Status then
+				local Existing = Tab.Status;
+
+				if type(Info) == 'table' then
+					if Info.Kind ~= nil then
+						Existing:SetKind(Info.Kind);
+					end;
+
+					if Info.Visible ~= nil then
+						Existing:SetVisible(Info.Visible);
+					end;
+
+					if type(Info.Text) == 'function' then
+						Existing:SetLive(Info.Text, Info.Interval);
+					elseif Info.Text ~= nil then
+						Existing:SetText(Info.Text);
+					end;
+				elseif Info ~= nil then
+					Existing:SetText(Info);
+				end;
+
+				return Existing;
+			end;
+
+			if type(Info) ~= 'table' then
+				Info = { Text = Info };
+			end;
+
+			local Status = {
+				Text = '';
+				Collapsed = false;
+				Visible = Info.Visible ~= false;
+				MaxLines = math.clamp(math.floor(tonumber(Info.MaxLines) or 3), 1, 8);
+				Type = 'TabStatus';
+			};
+
+			local StatusKey = tostring(Name) .. '/@status';
+			local Source = nil;
+			local Failed = false;
+			local LastWidth = -1;
+			local Lines = 1;
+			local KindApplied = false;
+			local SourceUsesKind = false;
+
+			local Strip = Library:Create('Frame', {
+				Active = true;
+				BackgroundColor3 = Library.BackgroundColor;
+				BorderColor3 = Library.OutlineColor;
+				BorderMode = Enum.BorderMode.Inset;
+				ClipsDescendants = true;
+				Position = UDim2.new(0, 7, 0, 7);
+				Size = UDim2.new(1, -14, 0, 22);
+				Visible = Status.Visible;
+				ZIndex = 3;
+				Parent = TabFrame;
+			});
+
+			Library:AddToRegistry(Strip, {
+				BackgroundColor3 = 'BackgroundColor';
+				BorderColor3 = 'OutlineColor';
+			});
+
+			local Bar = Library:Create('Frame', {
+				BackgroundColor3 = Library.AccentColor;
+				BorderSizePixel = 0;
+				Position = UDim2.fromOffset(1, 1);
+				Size = UDim2.new(0, 3, 1, -2);
+				ZIndex = 4;
+				Parent = Strip;
+			});
+
+			local StatusLabel = Library:CreateLabel({
+				Position = UDim2.fromOffset(10, 3);
+				Size = UDim2.new(1, -32, 1, -6);
+				Text = '';
+				TextSize = 14;
+				TextTruncate = Enum.TextTruncate.AtEnd;
+				TextXAlignment = Enum.TextXAlignment.Left;
+				TextYAlignment = Enum.TextYAlignment.Top;
+				ZIndex = 4;
+				Parent = Strip;
+			});
+
+			local StatusMark = Library:CreateLabel({
+				AnchorPoint = Vector2.new(1, 0);
+				Position = UDim2.new(1, -6, 0, 3);
+				Size = UDim2.fromOffset(12, 16);
+				Text = '-';
+				TextSize = 14;
+				Visible = false;
+				ZIndex = 4;
+				Parent = Strip;
+			});
+
+			local function Layout()
+				Elevate();
+
+				local Shown = Status.Visible and Status.Text ~= '';
+				local Width = Strip.AbsoluteSize.X - 32;
+				local _, LineHeight = Library:GetTextBounds('A', Library.Font, 14);
+
+				LineHeight = math.max(LineHeight, 14);
+				Lines = 1;
+
+				local TextHeight = LineHeight;
+
+				if Width > 0 and Status.Text ~= '' then
+					local _, Measured = Library:GetTextBounds(Status.Text, Library.Font, 14, Vector2.new(Width, 2000));
+
+					TextHeight = Measured;
+					Lines = math.clamp(math.floor(TextHeight / LineHeight + 0.5), 1, Status.MaxLines);
+				end;
+
+				local Multi = Lines > 1 or Status.Text:find('\n', 1, true) ~= nil;
+				local ContentHeight = LineHeight;
+
+				if not Status.Collapsed then
+					ContentHeight = math.max(Lines * LineHeight, math.min(TextHeight, Status.MaxLines * LineHeight + 2));
+				end;
+
+				local Height = math.ceil(ContentHeight) + 8;
+
+				StatusLabel.TextWrapped = not Status.Collapsed;
+				StatusLabel.Text = Status.Collapsed and (Status.Text:match('^[^\r\n]*') or '') or Status.Text;
+				StatusMark.Visible = Multi;
+				StatusMark.Text = Status.Collapsed and '+' or '-';
+
+				Strip.Visible = Shown;
+				Strip.Size = UDim2.new(1, -14, 0, Height);
+
+				local Offset = Shown and Height + 6 or 0;
+
+				LeftSide.Position = UDim2.new(0, 8 - 1, 0, 8 - 1 + Offset);
+				LeftSide.Size = UDim2.new(0.5, -12 + 2, 1, -14 - Offset);
+				RightSide.Position = UDim2.new(0.5, 4 + 1, 0, 8 - 1 + Offset);
+				RightSide.Size = UDim2.new(0.5, -12 + 2, 1, -14 - Offset);
+			end;
+
+			function Status:Refresh()
+				Layout();
+			end;
+
+			local function ApplyText(Text)
+				Text = Text == nil and '' or tostring(Text);
+
+				if Text == Status.Text then
+					return;
+				end;
+
+				Status.Text = Text;
+				Layout();
+			end;
+
+			function Status:SetText(Text)
+				if type(Text) == 'function' then
+					return Status:SetLive(Text);
+				end;
+
+				Source = nil;
+				ApplyText(Text);
+			end;
+
+			function Status:SetKind(Kind)
+				Elevate();
+
+				local Color, IsAccent = ResolveKindColor(Kind);
+				local Key = nil;
+
+				if Color and not IsAccent then
+					Key = typeof(Kind) == 'Color3' and Kind or Kind:lower();
+				end;
+
+				if KindApplied and Key == Status.Kind then
+					return;
+				end;
+
+				KindApplied = true;
+				Status.Kind = Key;
+				Library:RemoveFromRegistry(Bar);
+
+				if Key then
+					Bar.BackgroundColor3 = Color;
+				else
+					Bar.BackgroundColor3 = Library.AccentColor;
+					Library:AddToRegistry(Bar, {
+						BackgroundColor3 = 'AccentColor';
+					});
+				end;
+			end;
+
+			function Status:SetVisible(Visible)
+				Visible = Visible == true;
+
+				if Visible == Status.Visible then
+					return;
+				end;
+
+				Status.Visible = Visible;
+				Layout();
+
+				if Visible and Source and IsShown(TabFrame) then
+					Status.ReadNow();
+				end;
+			end;
+
+			function Status:SetCollapsed(Collapsed, NoSave)
+				Collapsed = Collapsed == true;
+
+				if Status.Collapsed == Collapsed then
+					return;
+				end;
+
+				Status.Collapsed = Collapsed;
+				Layout();
+
+				if not NoSave then
+					SaveGroupboxCollapsed(StatusKey, Collapsed);
+				end;
+			end;
+
+			local function ReadSource()
+				if not Source then
+					return;
+				end;
+
+				local Success, Result, Kind = pcall(Source);
+
+				Elevate();
+
+				if not Success then
+					if not Failed then
+						Failed = true;
+						Library:LogError(Result);
+					end;
+
+					return;
+				end;
+
+				if Kind ~= nil then
+					SourceUsesKind = true;
+				end;
+
+				if SourceUsesKind then
+					Status:SetKind(Kind);
+				end;
+
+				if Result ~= nil then
+					ApplyText(Result);
+				end;
+			end;
+
+			Status.ReadNow = ReadSource;
+
+			function Status:SetLive(NewSource, Interval)
+				if type(NewSource) ~= 'function' then
+					Source = nil;
+					return Status;
+				end;
+
+				local Starting = Status.LiveInterval == nil;
+
+				Source = NewSource;
+				Failed = false;
+				SourceUsesKind = false;
+				Status.LiveInterval = math.max(tonumber(Interval) or Status.LiveInterval or 1, 0.1);
+
+				ReadSource();
+
+				if Starting then
+					Library:Spawn(function()
+						while not Library.Unloaded do
+							task.wait(Status.LiveInterval);
+
+							if Library.Unloaded then
+								break;
+							end;
+
+							if Source and Status.Visible and IsShown(TabFrame) then
+								ReadSource();
+							end;
+						end;
+					end);
+				end;
+
+				return Status;
+			end;
+
+			local function ToggleStatus()
+				if StatusMark.Visible then
+					Status:SetCollapsed(not Status.Collapsed);
+				end;
+			end;
+
+			Strip.InputBegan:Connect(function(Input)
+				if Library:MouseIsOverOpenedFrame(Input) then
+					return;
+				end;
+
+				if Input.UserInputType == Enum.UserInputType.MouseButton1 then
+					ToggleStatus();
+				elseif Input.UserInputType == Enum.UserInputType.Touch then
+					TrackTap(Input, nil, ToggleStatus);
+				end;
+			end);
+
+			TabFrame:GetPropertyChangedSignal('Visible'):Connect(function()
+				if Source and Status.Visible and IsShown(TabFrame) then
+					ReadSource();
+				end;
+			end);
+
+			Library:OnHighlight(Strip, Strip,
+				{ BorderColor3 = 'AccentColor' },
+				{ BorderColor3 = 'OutlineColor' },
+				function()
+					return StatusMark.Visible;
+				end
+			);
+
+			Strip:GetPropertyChangedSignal('AbsoluteSize'):Connect(function()
+				local Width = Strip.AbsoluteSize.X;
+
+				if Width ~= LastWidth then
+					LastWidth = Width;
+					Layout();
+				end;
+			end);
+
+			Tab.Status = Status;
+			CollapseGroups[StatusKey] = Status;
+
+			if CollapseState[StatusKey] then
+				Status.Collapsed = true;
+			end;
+
+			Status:SetKind(Info.Kind);
+
+			if type(Info.Text) == 'function' then
+				Status:SetLive(Info.Text, Info.Interval);
+			else
+				Status.Text = Info.Text == nil and '' or tostring(Info.Text);
+			end;
+
+			Layout();
+
+			return Status;
 		end;
 
 		function Tab:AddGroupbox(Info)
