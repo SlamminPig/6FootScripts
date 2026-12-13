@@ -5262,6 +5262,7 @@ do
 		local Max = math.max(math.floor(tonumber(Info.Max) or 50), 1);
 		local SaveFile = type(Info.SaveFile) == 'string' and Info.SaveFile ~= '' and Info.SaveFile or nil;
 		local EntryHeight = Library.IsMobile and 36 or 32;
+		local DetailLine = Info.DetailLine == true;
 		local SubColor = Color3.fromRGB(150, 150, 150);
 
 		local Box = {
@@ -5403,37 +5404,76 @@ do
 			table.clear(Rows);
 
 			local SubWidth = Scroller.AbsoluteWindowSize.X - 10;
+			local CanvasHeight = 0;
 
 			for Index, Entry in ipairs(Box.Entries) do
+				local TitleHeight = 16;
+
+				if DetailLine and SubWidth > 0 then
+					local _, TextHeight = Library:GetTextBounds(Entry.Text, Library.Font, 14, Vector2.new(SubWidth, 1000));
+
+					if TextHeight > 20 then
+						TitleHeight = 34;
+					end;
+				end;
+
+				local RowHeight = EntryHeight + (TitleHeight - 16) + (DetailLine and 14 or 0);
+
+				CanvasHeight = CanvasHeight + RowHeight;
+
 				local Row = Library:Create('Frame', {
 					BackgroundTransparency = 1;
 					LayoutOrder = Index;
-					Size = UDim2.new(1, 0, 0, EntryHeight);
+					Size = UDim2.new(1, 0, 0, RowHeight);
 					ZIndex = 8;
 					Parent = Scroller;
 				});
 
 				Library:CreateLabel({
 					Position = UDim2.fromOffset(6, 2);
-					Size = UDim2.new(1, -10, 0, 16);
+					Size = UDim2.new(1, -10, 0, TitleHeight);
 					Text = Entry.Text;
 					TextSize = 14;
 					TextTruncate = Enum.TextTruncate.AtEnd;
+					TextWrapped = TitleHeight > 16;
 					TextXAlignment = Enum.TextXAlignment.Left;
 					ZIndex = 9;
 					Parent = Row;
 				});
 
-				local Sub = FormatStamp(Entry.Time);
+				local Meta = FormatStamp(Entry.Time);
 
-				if Entry.SubText and Entry.SubText ~= '' then
+				if Entry.Tag and Entry.Tag ~= '' then
+					Meta = Meta .. ' \u{00B7} ' .. Entry.Tag;
+				end;
+
+				local Sub = Meta;
+
+				if DetailLine then
+					Sub = Entry.SubText or '';
+
+					Library:Create('TextLabel', {
+						BackgroundTransparency = 1;
+						Font = Library.Font;
+						Position = UDim2.fromOffset(6, 2 + TitleHeight);
+						Size = UDim2.new(1, -10, 0, 13);
+						Text = Meta;
+						TextColor3 = SubColor;
+						TextSize = 13;
+						TextStrokeTransparency = 1;
+						TextTruncate = Enum.TextTruncate.AtEnd;
+						TextXAlignment = Enum.TextXAlignment.Left;
+						ZIndex = 9;
+						Parent = Row;
+					});
+				elseif Entry.SubText and Entry.SubText ~= '' then
 					Sub = Sub .. ' \u{00B7} ' .. Entry.SubText;
 				end;
 
 				Library:Create('TextLabel', {
 					BackgroundTransparency = 1;
 					Font = Library.Font;
-					Position = UDim2.fromOffset(6, 18);
+					Position = UDim2.fromOffset(6, 2 + TitleHeight + (DetailLine and 14 or 0));
 					Size = UDim2.new(1, -10, 0, 13);
 					Text = Sub;
 					TextColor3 = SubColor;
@@ -5496,7 +5536,7 @@ do
 				table.insert(Rows, Row);
 			end;
 
-			Scroller.CanvasSize = UDim2.fromOffset(0, #Box.Entries * EntryHeight);
+			Scroller.CanvasSize = UDim2.fromOffset(0, CanvasHeight);
 			EmptyLabel.Visible = #Box.Entries == 0;
 		end;
 
@@ -5508,7 +5548,7 @@ do
 			local List = {};
 
 			for _, Entry in ipairs(Box.Entries) do
-				table.insert(List, { Time = Entry.Time; Text = Entry.Text; SubText = Entry.SubText; Kind = Entry.Kind; Tooltip = Entry.Tooltip });
+				table.insert(List, { Time = Entry.Time; Text = Entry.Text; SubText = Entry.SubText; Kind = Entry.Kind; Tooltip = Entry.Tooltip; Tag = Entry.Tag });
 			end;
 
 			local Success, Encoded = pcall(HttpService.JSONEncode, HttpService, List);
@@ -5540,6 +5580,7 @@ do
 						SubText = type(Entry.SubText) == 'string' and Entry.SubText or nil;
 						Kind = type(Entry.Kind) == 'string' and Entry.Kind or nil;
 						Tooltip = type(Entry.Tooltip) == 'string' and Entry.Tooltip ~= '' and Entry.Tooltip or nil;
+						Tag = type(Entry.Tag) == 'string' and Entry.Tag ~= '' and Entry.Tag or nil;
 					});
 				end;
 
@@ -5549,7 +5590,15 @@ do
 			end;
 		end;
 
-		function Box:Add(Text, SubText, Kind, Tooltip)
+		function Box:Add(Text, SubText, Kind, Tooltip, Tag)
+			if Tag ~= nil then
+				Tag = tostring(Tag);
+
+				if Tag == '' then
+					Tag = nil;
+				end;
+			end;
+
 			if Tooltip ~= nil then
 				Tooltip = tostring(Tooltip);
 
@@ -5570,6 +5619,7 @@ do
 				SubText = SubText ~= nil and tostring(SubText) or nil;
 				Kind = Kind;
 				Tooltip = Tooltip;
+				Tag = Tag;
 			};
 
 			table.insert(Box.Entries, 1, Entry);
@@ -5600,6 +5650,10 @@ do
 
 			for _, Entry in ipairs(Box.Entries) do
 				local Line = FormatStamp(Entry.Time, true) .. ' | ' .. Entry.Text;
+
+				if Entry.Tag and Entry.Tag ~= '' then
+					Line = Line .. ' | ' .. Entry.Tag;
+				end;
 
 				if Entry.SubText and Entry.SubText ~= '' then
 					Line = Line .. ' | ' .. Entry.SubText;
