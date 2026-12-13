@@ -5385,14 +5385,24 @@ do
 			return type(Library.NotifyColors) == 'table' and Library.NotifyColors[Kind:lower()] or nil;
 		end;
 
+		local HasTips = false;
+
 		local function Render()
 			Elevate();
+
+			if HasTips then
+				Library:HideToolTip();
+			end;
+
+			HasTips = false;
 
 			for _, Row in ipairs(Rows) do
 				Row:Destroy();
 			end;
 
 			table.clear(Rows);
+
+			local SubWidth = Scroller.AbsoluteWindowSize.X - 10;
 
 			for Index, Entry in ipairs(Box.Entries) do
 				local Row = Library:Create('Frame', {
@@ -5434,6 +5444,19 @@ do
 					ZIndex = 9;
 					Parent = Row;
 				});
+
+				local Tip = Entry.Tooltip;
+
+				if not Tip and Entry.SubText and Entry.SubText ~= '' and SubWidth > 0 then
+					if Library:GetTextBounds(Sub, Library.Font, 13) > SubWidth then
+						Tip = Entry.SubText;
+					end;
+				end;
+
+				if Tip then
+					Library:AddToolTip(Tip, Row);
+					HasTips = true;
+				end;
 
 				local KindColor, IsAccent = GetKindColor(Entry.Kind);
 
@@ -5485,7 +5508,7 @@ do
 			local List = {};
 
 			for _, Entry in ipairs(Box.Entries) do
-				table.insert(List, { Time = Entry.Time; Text = Entry.Text; SubText = Entry.SubText; Kind = Entry.Kind });
+				table.insert(List, { Time = Entry.Time; Text = Entry.Text; SubText = Entry.SubText; Kind = Entry.Kind; Tooltip = Entry.Tooltip });
 			end;
 
 			local Success, Encoded = pcall(HttpService.JSONEncode, HttpService, List);
@@ -5516,6 +5539,7 @@ do
 						Text = Entry.Text;
 						SubText = type(Entry.SubText) == 'string' and Entry.SubText or nil;
 						Kind = type(Entry.Kind) == 'string' and Entry.Kind or nil;
+						Tooltip = type(Entry.Tooltip) == 'string' and Entry.Tooltip ~= '' and Entry.Tooltip or nil;
 					});
 				end;
 
@@ -5525,7 +5549,15 @@ do
 			end;
 		end;
 
-		function Box:Add(Text, SubText, Kind)
+		function Box:Add(Text, SubText, Kind, Tooltip)
+			if Tooltip ~= nil then
+				Tooltip = tostring(Tooltip);
+
+				if Tooltip == '' then
+					Tooltip = nil;
+				end;
+			end;
+
 			if typeof(Kind) == 'Color3' then
 				Kind = '#' .. Kind:ToHex();
 			elseif type(Kind) ~= 'string' or Kind == '' then
@@ -5537,6 +5569,7 @@ do
 				Text = tostring(Text == nil and '' or Text);
 				SubText = SubText ~= nil and tostring(SubText) or nil;
 				Kind = Kind;
+				Tooltip = Tooltip;
 			};
 
 			table.insert(Box.Entries, 1, Entry);
@@ -5606,6 +5639,24 @@ do
 
 		Load();
 		Render();
+
+		local RenderQueued = false;
+
+		Scroller:GetPropertyChangedSignal('AbsoluteSize'):Connect(function()
+			if RenderQueued then
+				return;
+			end;
+
+			RenderQueued = true;
+
+			task.defer(function()
+				RenderQueued = false;
+
+				if not Library.Unloaded then
+					Render();
+				end;
+			end);
+		end);
 
 		Groupbox:AddBlank(5);
 
