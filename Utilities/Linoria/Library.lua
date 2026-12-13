@@ -550,9 +550,13 @@ function Library:AddToolTip(InfoStr, HoverInstance)
 	local TouchShown = false
 
 	local function Claim()
-		local FitX, FitY = Library:GetTextBounds(InfoStr, Label.Font, 14);
+		local Screen = Library.ScreenGui.AbsoluteSize;
+		local MaxWidth = Screen.X > 0 and math.max(120, Screen.X - 16) or 1920;
+		local Wrapped = Library:GetTextBounds(InfoStr, Label.Font, 14, Vector2.new(10000, 2000)) > MaxWidth;
+		local FitX, FitY = Library:GetTextBounds(InfoStr, Label.Font, 14, Vector2.new(MaxWidth, 2000));
 
 		Shared.Owner = Token;
+		Label.TextWrapped = Wrapped;
 		Label.Text = InfoStr;
 		Tooltip.Size = UDim2.fromOffset(FitX + 5, FitY + 4);
 		Label.Size = UDim2.fromOffset(FitX, FitY);
@@ -2361,6 +2365,10 @@ do
 		local Picking = false;
 
 		PickOuter.InputBegan:Connect(function(Input)
+			if Picking then
+				return;
+			end;
+
 			if Input.UserInputType == Enum.UserInputType.MouseButton1 and not Library:MouseIsOverOpenedFrame() then
 				Picking = true;
 
@@ -4593,6 +4601,10 @@ do
 			end;
 
 			if Input.UserInputType == Enum.UserInputType.MouseButton1 and not Library:MouseIsOverOpenedFrame() then
+				if Editing then
+					return;
+				end;
+
 				if Library.IsMobile then
 					Library.CanDrag = false;
 				end;
@@ -5436,6 +5448,9 @@ do
 			table.clear(Rows);
 
 			local SubWidth = Scroller.AbsoluteWindowSize.X - 10;
+			local _, TitleLine = Library:GetTextBounds('A', Library.Font, 14);
+
+			TitleLine = math.max(TitleLine, 14);
 			local CanvasHeight = 0;
 
 			for Index, Entry in ipairs(Box.Entries) do
@@ -5447,9 +5462,9 @@ do
 					if DetailLine then
 						local _, TextHeight = Library:GetTextBounds(Entry.Text, Library.Font, 14, Vector2.new(SubWidth, 1000));
 
-						if TextHeight > 20 then
-							TitleHeight = 34;
-							TitleCut = TextHeight > 38;
+						if TextHeight > TitleLine * 1.5 then
+							TitleHeight = math.ceil(TitleLine * 2) + 2;
+							TitleCut = TextHeight > TitleLine * 2.5;
 						end;
 					else
 						TitleCut = Library:GetTextBounds(Entry.Text, Library.Font, 14) > SubWidth;
@@ -8752,6 +8767,10 @@ function Library:CreateWindow(...)
 			local LastWidth = -1;
 			local Lines = 1;
 			local KindApplied = false;
+			local OutlineMode = Info.Outline == true;
+			local HoverOn = { BorderColor3 = OutlineMode and 'FontColor' or 'AccentColor' };
+			local HoverOff = { BorderColor3 = 'OutlineColor' };
+			local TextInset = OutlineMode and 29 or 32;
 			local SourceUsesKind = false;
 
 			local Strip = Library:Create('Frame', {
@@ -8777,13 +8796,14 @@ function Library:CreateWindow(...)
 				BorderSizePixel = 0;
 				Position = UDim2.fromOffset(1, 1);
 				Size = UDim2.new(0, 3, 1, -2);
+				Visible = not OutlineMode;
 				ZIndex = 4;
 				Parent = Strip;
 			});
 
 			local StatusLabel = Library:CreateLabel({
-				Position = UDim2.fromOffset(10, 3);
-				Size = UDim2.new(1, -32, 1, -6);
+				Position = UDim2.fromOffset(OutlineMode and 7 or 10, 3);
+				Size = UDim2.new(1, -TextInset, 1, -6);
 				Text = '';
 				TextSize = 14;
 				TextTruncate = Enum.TextTruncate.AtEnd;
@@ -8808,7 +8828,7 @@ function Library:CreateWindow(...)
 				Elevate();
 
 				local Shown = Status.Visible and Status.Text ~= '';
-				local Width = Strip.AbsoluteSize.X - 32;
+				local Width = Strip.AbsoluteSize.X - TextInset;
 				local _, LineHeight = Library:GetTextBounds('A', Library.Font, 14);
 
 				LineHeight = math.max(LineHeight, 14);
@@ -8835,6 +8855,17 @@ function Library:CreateWindow(...)
 				StatusLabel.TextWrapped = not Status.Collapsed;
 				StatusLabel.Text = Status.Collapsed and (Status.Text:match('^[^\r\n]*') or '') or Status.Text;
 				StatusMark.Visible = Multi;
+
+				if not Multi then
+					local Registered = Library.RegistryMap[Strip];
+					local Border = HoverOff.BorderColor3;
+
+					Strip.BorderColor3 = Library[Border] or Border;
+
+					if Registered then
+						Registered.Properties.BorderColor3 = Border;
+					end;
+				end;
 				StatusMark.Text = Status.Collapsed and '+' or '-';
 
 				Strip.Visible = Shown;
@@ -8888,15 +8919,29 @@ function Library:CreateWindow(...)
 
 				KindApplied = true;
 				Status.Kind = Key;
-				Library:RemoveFromRegistry(Bar);
 
-				if Key then
-					Bar.BackgroundColor3 = Color;
-				else
-					Bar.BackgroundColor3 = Library.AccentColor;
-					Library:AddToRegistry(Bar, {
-						BackgroundColor3 = 'AccentColor';
-					});
+				if not OutlineMode then
+					Library:RemoveFromRegistry(Bar);
+
+					if Key then
+						Bar.BackgroundColor3 = Color;
+					else
+						Bar.BackgroundColor3 = Library.AccentColor;
+						Library:AddToRegistry(Bar, {
+							BackgroundColor3 = 'AccentColor';
+						});
+					end;
+				end;
+
+				if OutlineMode then
+					local Registered = Library.RegistryMap[Strip];
+
+					HoverOff.BorderColor3 = Key and Color or 'AccentColor';
+					Strip.BorderColor3 = Key and Color or Library.AccentColor;
+
+					if Registered then
+						Registered.Properties.BorderColor3 = HoverOff.BorderColor3;
+					end;
 				end;
 			end;
 
@@ -9021,13 +9066,9 @@ function Library:CreateWindow(...)
 				end;
 			end);
 
-			Library:OnHighlight(Strip, Strip,
-				{ BorderColor3 = 'AccentColor' },
-				{ BorderColor3 = 'OutlineColor' },
-				function()
-					return StatusMark.Visible;
-				end
-			);
+			Library:OnHighlight(Strip, Strip, HoverOn, HoverOff, function()
+				return StatusMark.Visible;
+			end);
 
 			Strip:GetPropertyChangedSignal('AbsoluteSize'):Connect(function()
 				local Width = Strip.AbsoluteSize.X;
