@@ -586,8 +586,24 @@ function Library:AddToolTip(InfoStr, HoverInstance)
 
 		IsHovering = true
 
-		Claim();
-		Tooltip.Position = UDim2.fromOffset(Mouse.X + 15, Mouse.Y + 12)
+		local Width, Height = Claim();
+
+		local function Follow()
+			local Screen = Library.ScreenGui.AbsoluteSize
+			local X, Y = Mouse.X + 15, Mouse.Y + 12
+
+			if Screen.X > 0 and Screen.Y > 0 then
+				X = math.clamp(X, 0, math.max(0, Screen.X - Width - 2))
+
+				if Y + Height > Screen.Y then
+					Y = math.max(0, Mouse.Y - Height - 4)
+				end
+			end
+
+			Tooltip.Position = UDim2.fromOffset(X, Y)
+		end
+
+		Follow()
 		Tooltip.Visible = true
 
 		while IsHovering and Shared.Owner == Token and not Library.Unloaded do
@@ -599,7 +615,11 @@ function Library:AddToolTip(InfoStr, HoverInstance)
 				Release()
 				break
 			end
-			Tooltip.Position = UDim2.fromOffset(Mouse.X + 15, Mouse.Y + 12)
+			if not HoverInstance:IsDescendantOf(Library.ScreenGui) then
+				Release()
+				break
+			end
+			Follow()
 		end
 
 		IsHovering = false
@@ -662,6 +682,10 @@ function Library:AddToolTip(InfoStr, HoverInstance)
 			end
 
 			if (Input.Position - Start).Magnitude > 10 or Library.PickerOpen then
+				return
+			end
+
+			if not HoverInstance:IsDescendantOf(Library.ScreenGui) then
 				return
 			end
 
@@ -3257,6 +3281,8 @@ local function CreateRepeater(Anchor, Nudge, Blocked)
 	return Repeater;
 end;
 
+local DropHistories = {};
+
 local BaseGroupbox = {};
 
 do
@@ -5408,16 +5434,23 @@ do
 
 			for Index, Entry in ipairs(Box.Entries) do
 				local TitleHeight = 16;
+				local TitleCut = false;
+				local HasDetail = DetailLine and Entry.SubText ~= nil and Entry.SubText ~= '';
 
-				if DetailLine and SubWidth > 0 then
-					local _, TextHeight = Library:GetTextBounds(Entry.Text, Library.Font, 14, Vector2.new(SubWidth, 1000));
+				if SubWidth > 0 then
+					if DetailLine then
+						local _, TextHeight = Library:GetTextBounds(Entry.Text, Library.Font, 14, Vector2.new(SubWidth, 1000));
 
-					if TextHeight > 20 then
-						TitleHeight = 34;
+						if TextHeight > 20 then
+							TitleHeight = 34;
+							TitleCut = TextHeight > 38;
+						end;
+					else
+						TitleCut = Library:GetTextBounds(Entry.Text, Library.Font, 14) > SubWidth;
 					end;
 				end;
 
-				local RowHeight = EntryHeight + (TitleHeight - 16) + (DetailLine and 14 or 0);
+				local RowHeight = EntryHeight + (TitleHeight - 16) + (HasDetail and 14 or 0);
 
 				CanvasHeight = CanvasHeight + RowHeight;
 
@@ -5437,6 +5470,7 @@ do
 					TextTruncate = Enum.TextTruncate.AtEnd;
 					TextWrapped = TitleHeight > 16;
 					TextXAlignment = Enum.TextXAlignment.Left;
+					TextYAlignment = TitleHeight > 16 and Enum.TextYAlignment.Top or Enum.TextYAlignment.Center;
 					ZIndex = 9;
 					Parent = Row;
 				});
@@ -5470,26 +5504,42 @@ do
 					Sub = Sub .. ' \u{00B7} ' .. Entry.SubText;
 				end;
 
-				Library:Create('TextLabel', {
-					BackgroundTransparency = 1;
-					Font = Library.Font;
-					Position = UDim2.fromOffset(6, 2 + TitleHeight + (DetailLine and 14 or 0));
-					Size = UDim2.new(1, -10, 0, 13);
-					Text = Sub;
-					TextColor3 = SubColor;
-					TextSize = 13;
-					TextStrokeTransparency = 1;
-					TextTruncate = Enum.TextTruncate.AtEnd;
-					TextXAlignment = Enum.TextXAlignment.Left;
-					ZIndex = 9;
-					Parent = Row;
-				});
+				if HasDetail or not DetailLine then
+					Library:Create('TextLabel', {
+						BackgroundTransparency = 1;
+						Font = Library.Font;
+						Position = UDim2.fromOffset(6, 2 + TitleHeight + (DetailLine and 14 or 0));
+						Size = UDim2.new(1, -10, 0, 13);
+						Text = Sub;
+						TextColor3 = SubColor;
+						TextSize = 13;
+						TextStrokeTransparency = 1;
+						TextTruncate = Enum.TextTruncate.AtEnd;
+						TextXAlignment = Enum.TextXAlignment.Left;
+						ZIndex = 9;
+						Parent = Row;
+					});
+				end;
 
 				local Tip = Entry.Tooltip;
 
-				if not Tip and Entry.SubText and Entry.SubText ~= '' and SubWidth > 0 then
-					if Library:GetTextBounds(Sub, Library.Font, 13) > SubWidth then
-						Tip = Entry.SubText;
+				if not Tip and SubWidth > 0 then
+					local Parts = {};
+
+					if TitleCut then
+						table.insert(Parts, Entry.Text);
+					end;
+
+					if DetailLine and Library:GetTextBounds(Meta, Library.Font, 13) > SubWidth then
+						table.insert(Parts, Meta);
+					end;
+
+					if (HasDetail or not DetailLine) and Sub ~= '' and Library:GetTextBounds(Sub, Library.Font, 13) > SubWidth then
+						table.insert(Parts, DetailLine and Entry.SubText or Sub);
+					end;
+
+					if #Parts > 0 then
+						Tip = table.concat(Parts, '\n');
 					end;
 				end;
 
@@ -5590,7 +5640,21 @@ do
 			end;
 		end;
 
+		function Box:Refresh()
+			Render();
+		end;
+
 		function Box:Add(Text, SubText, Kind, Tooltip, Tag)
+			if type(Text) == 'table' then
+				local Entry = Text;
+
+				Text = Entry.Text;
+				SubText = Entry.SubText;
+				Kind = Entry.Kind or Entry.Color;
+				Tooltip = Entry.Tooltip;
+				Tag = Entry.Tag;
+			end;
+
 			if Tag ~= nil then
 				Tag = tostring(Tag);
 
@@ -5696,8 +5760,8 @@ do
 
 		local RenderQueued = false;
 
-		Scroller:GetPropertyChangedSignal('AbsoluteSize'):Connect(function()
-			if RenderQueued then
+		local function QueueRender()
+			if RenderQueued or #Box.Entries == 0 then
 				return;
 			end;
 
@@ -5710,7 +5774,12 @@ do
 					Render();
 				end;
 			end);
-		end);
+		end;
+
+		Scroller:GetPropertyChangedSignal('AbsoluteSize'):Connect(QueueRender);
+		Scroller:GetPropertyChangedSignal('AbsoluteWindowSize'):Connect(QueueRender);
+
+		table.insert(DropHistories, Box);
 
 		Groupbox:AddBlank(5);
 
@@ -8133,6 +8202,10 @@ function Library:SetFont(Font)
 		Panel:Remeasure();
 	end;
 
+	for _, Box in ipairs(DropHistories) do
+		Box:Refresh();
+	end;
+
 	local Window = Library.Window;
 
 	if Window then
@@ -8778,10 +8851,17 @@ function Library:CreateWindow(...)
 				end;
 			end;
 
-			GroupboxLabel.InputBegan:Connect(TitleInput);
-
 			if TitleCentered then
-				CollapseMark.InputBegan:Connect(TitleInput);
+				local TitleHit = Library:Create('Frame', {
+					BackgroundTransparency = 1;
+					Size = UDim2.new(1, 0, 0, 20);
+					ZIndex = 6;
+					Parent = BoxInner;
+				});
+
+				TitleHit.InputBegan:Connect(TitleInput);
+			else
+				GroupboxLabel.InputBegan:Connect(TitleInput);
 			end;
 
 			setmetatable(Groupbox, BaseGroupbox);
