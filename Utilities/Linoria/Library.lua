@@ -184,8 +184,6 @@ function Library:HidePlayerName(Text)
 	return HidePlayer(Text);
 end;
 
-local Reparenting = false;
-
 local function AddListener(Object, Field, Func)
 	assert(type(Func) == 'function', 'OnChanged: expected a function');
 
@@ -1398,7 +1396,7 @@ Library:OnUnload(function()
 end)
 
 Library:GiveSignal(ScreenGui.DescendantRemoving:Connect(function(Instance)
-	if Reparenting or Library.RegistryMap[Instance] == nil then
+	if Library.RegistryMap[Instance] == nil then
 		return;
 	end;
 
@@ -10349,7 +10347,6 @@ function Library:CreateWindow(...)
 			return;
 		end;
 
-		local FadeTime = Config.MenuFadeTime;
 		Fading = true;
 		Toggled = (not Toggled);
 		Library.Toggled = Toggled;
@@ -10410,52 +10407,6 @@ function Library:CreateWindow(...)
 		Library:HideToolTip();
 
 		Elevate();
-
-		local Group = nil;
-
-		if FadeTime > 0 and Library.CanvasFade ~= false then
-			local Success, Created = pcall(Instance.new, 'CanvasGroup');
-
-			if Success and Created then
-				Group = Created;
-				Group.BackgroundTransparency = 1;
-				Group.BorderSizePixel = 0;
-				Group.GroupTransparency = Toggled and 1 or 0;
-				Group.Position = UDim2.new(0, 0, 0, 0);
-				Group.Size = UDim2.new(1, 0, 1, 0);
-				Group.ZIndex = Outer.ZIndex;
-				Group.Parent = ScreenGui;
-				Reparenting = true;
-				Outer.Parent = Group;
-				task.defer(function()
-					Reparenting = false;
-				end);
-			end;
-		end;
-
-		if Group then
-			local Tween = TweenService:Create(Group, TweenInfo.new(FadeTime, Enum.EasingStyle.Linear), { GroupTransparency = Toggled and 0 or 1 });
-
-			Tween:Play();
-			task.wait(FadeTime);
-
-			if Library.Unloaded then
-				Fading = false;
-				return;
-			end;
-
-			Elevate();
-
-			if Outer.Parent == Group then
-				Reparenting = true;
-				Outer.Parent = ScreenGui;
-				task.defer(function()
-					Reparenting = false;
-				end);
-			end;
-
-			Group:Destroy();
-		end;
 
 		Outer.Visible = Toggled;
 
