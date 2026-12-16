@@ -35,6 +35,7 @@ ProtectGui(ScreenGui);
 
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Global;
 ScreenGui.ResetOnSpawn = false;
+ScreenGui.AutoLocalize = false;
 ScreenGui.Parent = GetHUI();
 
 local Toggles = {};
@@ -183,7 +184,7 @@ function Library:HidePlayerName(Text)
 	return HidePlayer(Text);
 end;
 
-local TransparencyCache = {};
+local Reparenting = false;
 
 local function AddListener(Object, Field, Func)
 	assert(type(Func) == 'function', 'OnChanged: expected a function');
@@ -558,6 +559,10 @@ function Library:AddToolTip(InfoStr, HoverInstance)
 		Shared.Owner = Token;
 		Label.TextWrapped = Wrapped;
 		Label.Text = InfoStr;
+		if Wrapped then
+			FitX = FitX + 2;
+		end;
+
 		Tooltip.Size = UDim2.fromOffset(FitX + 5, FitY + 4);
 		Label.Size = UDim2.fromOffset(FitX, FitY);
 
@@ -1393,7 +1398,7 @@ Library:OnUnload(function()
 end)
 
 Library:GiveSignal(ScreenGui.DescendantRemoving:Connect(function(Instance)
-	if Library.RegistryMap[Instance] == nil and TransparencyCache[Instance] == nil then
+	if Reparenting or Library.RegistryMap[Instance] == nil then
 		return;
 	end;
 
@@ -1401,8 +1406,6 @@ Library:GiveSignal(ScreenGui.DescendantRemoving:Connect(function(Instance)
 		if Library.Unloaded or Instance:IsDescendantOf(ScreenGui) then
 			return;
 		end;
-
-		TransparencyCache[Instance] = nil;
 
 		if Library.RegistryMap[Instance] then
 			Library:RemoveFromRegistry(Instance);
@@ -1942,11 +1945,6 @@ do
 				BackgroundTransparency = ColorPicker.Transparency;
 				BorderColor3 = Library:GetDarkerColor(ColorPicker.Value);
 			});
-
-			local FadeCache = TransparencyCache[DisplayFrame];
-			if FadeCache and FadeCache.Values then
-				FadeCache.Values.BackgroundTransparency = ColorPicker.Transparency;
-			end;
 
 			if TransparencyBoxInner then
 				TransparencyBoxInner.BackgroundColor3 = ColorPicker.Value;
@@ -3868,6 +3866,8 @@ do
 			ShowText();
 		end;
 
+		local PendingInvalid = false;
+
 		function Textbox:SetValue(Text, Typing)
 			Text = tostring(Text == nil and '' or Text);
 
@@ -3888,7 +3888,8 @@ do
 							return;
 						end;
 
-						Text = Textbox.Value;
+						ShowText();
+						return false;
 					else
 						Textbox.Number = Number;
 						Text = PlainNumber(Number);
@@ -3896,12 +3897,13 @@ do
 				end;
 			elseif Textbox.Numeric then
 				if (not tonumber(Text)) and Text:len() > 0 then
-					Text = Textbox.Value
+					ShowText();
+					return false;
 				end
 			end
 
 			if type(Textbox.VerifyValue) == 'function' and Text ~= tostring(Textbox.Value) then
-				local Success, Valid, Reason = pcall(Textbox.VerifyValue, Text);
+				local Success, Valid, Reason = pcall(Textbox.VerifyValue, Text, Textbox.Number);
 
 				Elevate();
 
@@ -3912,6 +3914,7 @@ do
 
 				if Valid ~= true then
 					Textbox.Number = OldNumber;
+					PendingInvalid = Typing == true;
 
 					if Typing ~= true then
 						ShowText();
@@ -3925,6 +3928,7 @@ do
 				end;
 			end;
 
+			PendingInvalid = false;
 			Textbox.Value = Text;
 
 			if not (Textbox.Suffixes and Typing == true) then
@@ -3937,8 +3941,7 @@ do
 
 		if Textbox.Finished then
 			Box.FocusLost:Connect(function(enter)
-				if enter then
-					Textbox:SetValue(Box.Text);
+				if enter and Textbox:SetValue(Box.Text) ~= false then
 					Library:AttemptSave();
 				end;
 
@@ -3956,21 +3959,28 @@ do
 				if Textbox.Suffixes then
 					if Box.Text == '' then
 						if Textbox.Value == '' then
+							PendingInvalid = false;
 							return;
 						end;
 					else
 						local Number = Library:ParseNumber(Box.Text);
 
 						if Number == nil or Number == Textbox.Number then
+							if Number == Textbox.Number then
+								PendingInvalid = false;
+							end;
+
 							return;
 						end;
 					end;
 				elseif Box.Text == tostring(Textbox.Value) then
+					PendingInvalid = false;
 					return;
 				end;
 
-				Textbox:SetValue(Box.Text, true);
-				Library:AttemptSave();
+				if Textbox:SetValue(Box.Text, true) ~= false then
+					Library:AttemptSave();
+				end;
 			end);
 		end
 
@@ -3982,12 +3992,27 @@ do
 				end;
 			end);
 
-			if not Textbox.Finished then
-				Box.FocusLost:Connect(function()
+		end;
+
+		if not Textbox.Finished then
+			Box.FocusLost:Connect(function()
+				if PendingInvalid then
+					PendingInvalid = false;
+
+					if Special then
+						Revealed = false;
+					end;
+
+					if Textbox:SetValue(Box.Text) ~= false then
+						Library:AttemptSave();
+					end;
+				end;
+
+				if Special then
 					Revealed = false;
 					ShowText();
-				end);
-			end;
+				end;
+			end);
 		end;
 
 		local function Update()
@@ -6899,7 +6924,7 @@ local function ApplyNotifySide()
 	local Layout = Library.NotificationLayout;
 
 	Area.AnchorPoint = Vector2.new(Right and 1 or 0, Bottom and 1 or 0);
-	Area.Position = UDim2.new(Right and 1 or 0, 0, Bottom and 1 or 0, Bottom and -10 or 40);
+	Area.Position = UDim2.new(Right and 1 or 0, Right and -2 or 0, Bottom and 1 or 0, Bottom and -10 or 40);
 	Layout.HorizontalAlignment = Right and Enum.HorizontalAlignment.Right or Enum.HorizontalAlignment.Left;
 	Layout.VerticalAlignment = Bottom and Enum.VerticalAlignment.Bottom or Enum.VerticalAlignment.Top;
 end;
@@ -6940,6 +6965,13 @@ function Library:Notify(Text, Time, SoundId, Kind)
 
 		if Live then
 			Live.SetText(Text);
+
+			local Duration = tonumber(Time);
+
+			if Live.Expire and (Duration == nil or Duration > 0) then
+				Live.Expire = os.clock() + (Duration or 5);
+			end;
+
 			return Live.Handle;
 		end;
 
@@ -6965,7 +6997,7 @@ function Library:Notify(Text, Time, SoundId, Kind)
 
 	local MergeKey = nil;
 
-	if Merge and Key == nil and typeof(Time) ~= 'Instance' then
+	if Merge and Key == nil and typeof(Time) ~= 'Instance' and not (type(Time) == 'number' and Time <= 0) then
 		MergeKey = Text .. '\0' .. tostring(Kind);
 
 		for _, Item in ipairs(ActiveNotifications) do
@@ -10393,7 +10425,11 @@ function Library:CreateWindow(...)
 				Group.Size = UDim2.new(1, 0, 1, 0);
 				Group.ZIndex = Outer.ZIndex;
 				Group.Parent = ScreenGui;
+				Reparenting = true;
 				Outer.Parent = Group;
+				task.defer(function()
+					Reparenting = false;
+				end);
 			end;
 		end;
 
@@ -10411,7 +10447,11 @@ function Library:CreateWindow(...)
 			Elevate();
 
 			if Outer.Parent == Group then
+				Reparenting = true;
 				Outer.Parent = ScreenGui;
+				task.defer(function()
+					Reparenting = false;
+				end);
 			end;
 
 			Group:Destroy();
