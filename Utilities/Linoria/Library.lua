@@ -784,11 +784,33 @@ function Library:MouseIsOverFrame(Frame, Input)
 	end;
 end;
 
-function Library:UpdateDependencyBoxes()
+local DependencyUpdateQueued = false;
+
+local function RunDependencyUpdates()
+	DependencyUpdateQueued = false;
+
+	if Library.Unloaded then
+		return;
+	end;
+
 	Elevate();
 	for _, Depbox in next, Library.DependencyBoxes do
 		Depbox:Update();
 	end;
+end;
+
+function Library:UpdateDependencyBoxes(Now)
+	if Now == true then
+		RunDependencyUpdates();
+		return;
+	end;
+
+	if DependencyUpdateQueued then
+		return;
+	end;
+
+	DependencyUpdateQueued = true;
+	task.defer(RunDependencyUpdates);
 end;
 
 function Library:MapValue(Value, MinA, MaxA, MinB, MaxB)
@@ -3716,6 +3738,7 @@ do
 			Finished = Info.Finished or false;
 			Secret = Info.Secret == true;
 			Suffixes = Info.Suffixes == true;
+			VerifyValue = Info.VerifyValue;
 			Type = 'Input';
 			Callback = Info.Callback or function(Value) end;
 		};
@@ -3848,6 +3871,8 @@ do
 		function Textbox:SetValue(Text, Typing)
 			Text = tostring(Text == nil and '' or Text);
 
+			local OldNumber = Textbox.Number;
+
 			if Info.MaxLength and #Text > Info.MaxLength then
 				Text = Text:sub(1, Info.MaxLength);
 			end;
@@ -3874,6 +3899,31 @@ do
 					Text = Textbox.Value
 				end
 			end
+
+			if type(Textbox.VerifyValue) == 'function' and Text ~= tostring(Textbox.Value) then
+				local Success, Valid, Reason = pcall(Textbox.VerifyValue, Text);
+
+				Elevate();
+
+				if not Success then
+					Library:LogError(Valid);
+					Valid = false;
+				end;
+
+				if Valid ~= true then
+					Textbox.Number = OldNumber;
+
+					if Typing ~= true then
+						ShowText();
+
+						if type(Reason) == 'string' and Reason ~= '' then
+							Library:Notify({ Text = Reason; Time = 4; Type = 'warning'; Key = 'InputInvalid_' .. tostring(Idx) });
+						end;
+					end;
+
+					return false;
+				end;
+			end;
 
 			Textbox.Value = Text;
 
@@ -6328,7 +6378,27 @@ do
 				Dropdown.Values = NewValues;
 			end;
 
+			local Pruned = false;
+
+			if Info.Multi then
+				for Value in next, Dropdown.Value do
+					if not table.find(Dropdown.Values, Value) then
+						Dropdown.Value[Value] = nil;
+						Pruned = true;
+					end;
+				end;
+			elseif Dropdown.Value ~= nil and not table.find(Dropdown.Values, Dropdown.Value) then
+				Dropdown.Value = nil;
+				Pruned = true;
+			end;
+
 			Dropdown:BuildDropdownList();
+
+			if Pruned then
+				Library:UpdateDependencyBoxes();
+				Library:SafeCallback(Dropdown.Callback, Dropdown.Value);
+				Library:SafeCallback(Dropdown.Changed, Dropdown.Value);
+			end;
 		end;
 
 		function Dropdown:OpenDropdown()
@@ -6547,19 +6617,21 @@ do
 		end);
 
 		function Depbox:Update()
+			local Shown = true;
+
 			for _, Dependency in next, Depbox.Dependencies do
 				local Elem = Dependency[1];
 				local Value = Dependency[2];
 
 				if if Elem.Multi then not table.find(Elem:GetActiveValues(), Value) else Elem.Value ~= Value then
-					Holder.Visible = false;
-					Depbox:Resize();
-					return;
+					Shown = false;
+					break;
 				end;
 			end;
 
-			Holder.Visible = true;
-			Depbox:Resize();
+			if Holder.Visible ~= Shown then
+				Holder.Visible = Shown;
+			end;
 		end;
 
 		function Depbox:SetupDependencies(Dependencies)
@@ -6599,7 +6671,7 @@ do
 		Parent = ScreenGui;
 	});
 
-	Library:Create('UIListLayout', {
+	Library.NotificationLayout = Library:Create('UIListLayout', {
 		Padding = UDim.new(0, 4);
 		FillDirection = Enum.FillDirection.Vertical;
 		SortOrder = Enum.SortOrder.LayoutOrder;
@@ -6747,6 +6819,7 @@ Library.NotifyTimestamps = true;
 Library.NotifyTimeColor = Color3.fromRGB(200, 200, 200);
 Library.NotifyTimeSeparator = ' | ';
 Library.NotifyMax = 6;
+Library.NotifyMerge = true;
 Library.NotifyColors = {
 	success = Color3.fromRGB(80, 200, 120);
 	warning = Color3.fromRGB(255, 190, 60);
@@ -6795,12 +6868,58 @@ end;
 
 local ActiveNotifications = {};
 
+Library.NotifySide = 'TopLeft';
+
+local NotifySides = {
+	left = 'TopLeft';
+	right = 'TopRight';
+	topleft = 'TopLeft';
+	topright = 'TopRight';
+	bottomleft = 'BottomLeft';
+	bottomright = 'BottomRight';
+};
+
+local AppliedNotifySide = nil;
+
+local function ApplyNotifySide()
+	local Side = NotifySides[tostring(Library.NotifySide):lower()] or 'TopLeft';
+
+	if Side == AppliedNotifySide then
+		return;
+	end;
+
+	Elevate();
+
+	AppliedNotifySide = Side;
+	Library.NotifySide = Side;
+
+	local Right = Side:find('Right') ~= nil;
+	local Bottom = Side:find('Bottom') ~= nil;
+	local Area = Library.NotificationArea;
+	local Layout = Library.NotificationLayout;
+
+	Area.AnchorPoint = Vector2.new(Right and 1 or 0, Bottom and 1 or 0);
+	Area.Position = UDim2.new(Right and 1 or 0, 0, Bottom and 1 or 0, Bottom and -10 or 40);
+	Layout.HorizontalAlignment = Right and Enum.HorizontalAlignment.Right or Enum.HorizontalAlignment.Left;
+	Layout.VerticalAlignment = Bottom and Enum.VerticalAlignment.Bottom or Enum.VerticalAlignment.Top;
+end;
+
+function Library:SetNotifySide(Side)
+	Library.NotifySide = Side;
+	ApplyNotifySide();
+
+	return Library.NotifySide;
+end;
+
 function Library:Notify(Text, Time, SoundId, Kind)
 	if Library.Unloaded then
 		return { Close = function() end };
 	end;
 
+	ApplyNotifySide();
+
 	local Key, Cooldown = nil, nil;
+	local Merge = Library.NotifyMerge ~= false;
 
 	if type(Text) == 'table' then
 		local Info = Text;
@@ -6810,6 +6929,10 @@ function Library:Notify(Text, Time, SoundId, Kind)
 		Kind = Info.Type or Info.Kind or Kind;
 		Key = Info.Key;
 		Cooldown = tonumber(Info.Cooldown);
+
+		if Info.Merge ~= nil then
+			Merge = Info.Merge ~= false;
+		end;
 	end;
 
 	if Key ~= nil then
@@ -6839,6 +6962,26 @@ function Library:Notify(Text, Time, SoundId, Kind)
 	if Text:lower():find('to hide', 1, true) then
 		Library.HideNotified = true;
 	end;
+
+	local MergeKey = nil;
+
+	if Merge and Key == nil and typeof(Time) ~= 'Instance' then
+		MergeKey = Text .. '\0' .. tostring(Kind);
+
+		for _, Item in ipairs(ActiveNotifications) do
+			if Item.MergeKey == MergeKey then
+				Item.Count = Item.Count + 1;
+				Item.SetText(Text .. ' (x' .. Item.Count .. ')');
+
+				if Item.Expire then
+					Item.Expire = os.clock() + (tonumber(Time) or 5);
+				end;
+
+				return Item.Handle;
+			end;
+		end;
+	end;
+
 	local DisplayText;
 	Text, DisplayText = StampNotifyText(Text);
 
@@ -6933,7 +7076,7 @@ function Library:Notify(Text, Time, SoundId, Kind)
 
 	pcall(NotifyOuter.TweenSize, NotifyOuter, UDim2.new(0, XSize + 8 + 4, 0, YSize), 'Out', 'Quad', 0.4, true);
 
-	local Entry = { Sticky = typeof(Time) == 'Instance' or (type(Time) == 'number' and Time <= 0) };
+	local Entry = { Sticky = typeof(Time) == 'Instance' or (type(Time) == 'number' and Time <= 0); MergeKey = MergeKey; Count = 1 };
 	local Closed = false;
 	local function Close(Instant)
 		if Closed then
@@ -7023,7 +7166,17 @@ function Library:Notify(Text, Time, SoundId, Kind)
 		elseif type(Time) == 'number' and Time <= 0 then
 			return;
 		else
-			task.wait(Time or 5);
+			Entry.Expire = os.clock() + (tonumber(Time) or 5);
+
+			while not Library.Unloaded do
+				local Left = Entry.Expire - os.clock();
+
+				if Left <= 0 then
+					break;
+				end;
+
+				task.wait(Left);
+			end;
 		end;
 		Close();
 	end);
@@ -10224,80 +10377,44 @@ function Library:CreateWindow(...)
 
 		Library:HideToolTip();
 
-		local FadeInfo = TweenInfo.new(FadeTime, Enum.EasingStyle.Linear);
-		local Instant = FadeTime <= 0;
-		local Finalize = {};
+		Elevate();
 
-		for _, Desc in next, Outer:GetDescendants() do
-			local Cache = TransparencyCache[Desc];
+		local Group = nil;
 
-			if Cache == nil then
-				local Properties = false;
+		if FadeTime > 0 and Library.CanvasFade ~= false then
+			local Success, Created = pcall(Instance.new, 'CanvasGroup');
 
-				if Desc:IsA('ImageLabel') then
-					Properties = { 'ImageTransparency', 'BackgroundTransparency' };
-				elseif Desc:IsA('TextLabel') or Desc:IsA('TextBox') then
-					Properties = { 'TextTransparency' };
-				elseif Desc:IsA('Frame') or Desc:IsA('ScrollingFrame') then
-					Properties = { 'BackgroundTransparency' };
-				elseif Desc:IsA('UIStroke') then
-					Properties = { 'Transparency' };
-				end;
-
-				Cache = { Properties = Properties; Values = {} };
-				TransparencyCache[Desc] = Cache;
-
-				if Properties then
-					for _, Prop in next, Properties do
-						Cache.Values[Prop] = Desc[Prop];
-					end;
-				end;
-			elseif Cache.Properties and not Toggled then
-				for _, Prop in next, Cache.Properties do
-					Cache.Values[Prop] = Desc[Prop];
-				end;
-			end;
-
-			if Cache.Properties then
-				local Goal = nil;
-
-				for _, Prop in next, Cache.Properties do
-					local Value = Cache.Values[Prop];
-
-					if Value ~= 1 then
-						Goal = Goal or {};
-						Goal[Prop] = Toggled and Value or 1;
-					end;
-				end;
-
-				if Goal then
-					if Instant then
-						for Prop, Value in next, Goal do
-							Desc[Prop] = Value;
-						end;
-					else
-						TweenService:Create(Desc, FadeInfo, Goal):Play();
-
-						if Toggled then
-							Finalize[Desc] = Cache;
-						end;
-					end;
-				end;
+			if Success and Created then
+				Group = Created;
+				Group.BackgroundTransparency = 1;
+				Group.BorderSizePixel = 0;
+				Group.GroupTransparency = Toggled and 1 or 0;
+				Group.Position = UDim2.new(0, 0, 0, 0);
+				Group.Size = UDim2.new(1, 0, 1, 0);
+				Group.ZIndex = Outer.ZIndex;
+				Group.Parent = ScreenGui;
+				Outer.Parent = Group;
 			end;
 		end;
 
-		task.wait(FadeTime);
+		if Group then
+			local Tween = TweenService:Create(Group, TweenInfo.new(FadeTime, Enum.EasingStyle.Linear), { GroupTransparency = Toggled and 0 or 1 });
 
-		if Toggled then
-			for Desc, Cache in next, Finalize do
-				for _, Prop in next, Cache.Properties do
-					local Value = Cache.Values[Prop];
+			Tween:Play();
+			task.wait(FadeTime);
 
-					if Value ~= 1 then
-						Desc[Prop] = Value;
-					end;
-				end;
+			if Library.Unloaded then
+				Fading = false;
+				return;
 			end;
+
+			Elevate();
+
+			if Outer.Parent == Group then
+				Outer.Parent = ScreenGui;
+			end;
+
+			Group:Destroy();
 		end;
 
 		Outer.Visible = Toggled;
