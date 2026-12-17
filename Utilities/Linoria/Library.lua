@@ -5393,6 +5393,7 @@ do
 		local Groupbox = self;
 		local Container = Groupbox.Container;
 		local Max = math.max(math.floor(tonumber(Info.Max) or 50), 1);
+		local CopyLimit = tonumber(Info.CopyLimit);
 		local SaveFile = type(Info.SaveFile) == 'string' and Info.SaveFile ~= '' and Info.SaveFile or nil;
 		local EntryHeight = Library.IsMobile and 36 or 32;
 		local DetailLine = Info.DetailLine == true;
@@ -5799,11 +5800,29 @@ do
 			Save();
 		end;
 
-		function Box:GetText()
+		function Box:GetText(Budget)
 			local Lines = {};
+			local Used = 0;
+
+			local function Fits(Line)
+				if not Budget then
+					return true;
+				end;
+
+				local Add = #Line + (#Lines > 0 and 1 or 0);
+
+				if #Lines > 0 and Used + Add > Budget then
+					return false;
+				end;
+
+				Used = Used + Add;
+				return true;
+			end;
 
 			if Box.Title then
-				table.insert(Lines, Box.Title);
+				if Fits(Box.Title) then
+					table.insert(Lines, Box.Title);
+				end;
 			end;
 
 			for _, Entry in ipairs(Box.Entries) do
@@ -5817,6 +5836,10 @@ do
 					Line = Line .. ' | ' .. Entry.SubText;
 				end;
 
+				if not Fits(Line) then
+					break;
+				end;
+
 				table.insert(Lines, Line);
 			end;
 
@@ -5828,7 +5851,7 @@ do
 		end;
 
 		function Box:Copy(Plain)
-			local Text = Box:GetText();
+			local Text = Box:GetText(CopyLimit and (CopyLimit - (Plain and 0 or 8)) or nil);
 			local Clipboard = setclipboard or toclipboard;
 
 			if not Clipboard then
