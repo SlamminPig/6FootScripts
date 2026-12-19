@@ -3024,6 +3024,240 @@ function MobilePicker:Close()
 	end;
 end;
 
+local ConfirmBox = nil;
+
+function Library:Confirm(Info, OnYes, OnNo)
+	if Library.Unloaded or (ConfirmBox and ConfirmBox.Open) then
+		return false;
+	end;
+
+	Elevate();
+
+	if type(Info) ~= 'table' then
+		Info = { Text = Info };
+	end;
+
+	if not ConfirmBox then
+		local Overlay = Library:Create('TextButton', {
+			AutoButtonColor = false;
+			BackgroundColor3 = Color3.new(0, 0, 0);
+			BackgroundTransparency = 0.45;
+			BorderSizePixel = 0;
+			Position = UDim2.fromOffset(0, -100);
+			Size = UDim2.new(1, 0, 1, 100);
+			Text = '';
+			Visible = false;
+			ZIndex = 410;
+			Parent = ScreenGui;
+		});
+
+		local Window = Library:Create('Frame', {
+			Active = true;
+			AnchorPoint = Vector2.new(0.5, 0.5);
+			BackgroundColor3 = Color3.new(0, 0, 0);
+			BorderSizePixel = 0;
+			Position = UDim2.fromScale(0.5, 0.5);
+			Size = UDim2.fromOffset(340, 120);
+			Visible = false;
+			ZIndex = 411;
+			Parent = ScreenGui;
+		});
+
+		local Inner = Library:Create('Frame', {
+			BackgroundColor3 = Library.MainColor;
+			BorderColor3 = Library.OutlineColor;
+			BorderMode = Enum.BorderMode.Inset;
+			Position = UDim2.fromOffset(1, 1);
+			Size = UDim2.new(1, -2, 1, -2);
+			ZIndex = 412;
+			Parent = Window;
+		});
+
+		Library:AddToRegistry(Inner, {
+			BackgroundColor3 = 'MainColor';
+			BorderColor3 = 'OutlineColor';
+		});
+
+		local Line = Library:Create('Frame', {
+			BackgroundColor3 = Library.RiskColor;
+			BorderSizePixel = 0;
+			Size = UDim2.new(1, 0, 0, 2);
+			ZIndex = 413;
+			Parent = Inner;
+		});
+
+		Library:AddToRegistry(Line, {
+			BackgroundColor3 = 'RiskColor';
+		});
+
+		local Title = Library:CreateLabel({
+			Position = UDim2.fromOffset(10, 8);
+			Size = UDim2.new(1, -20, 0, 18);
+			Text = '';
+			TextColor3 = Library.RiskColor;
+			TextSize = 15;
+			TextTruncate = Enum.TextTruncate.AtEnd;
+			TextXAlignment = Enum.TextXAlignment.Left;
+			ZIndex = 413;
+			Parent = Inner;
+		});
+
+		Library:RemoveFromRegistry(Title);
+		Library:AddToRegistry(Title, {
+			TextColor3 = 'RiskColor';
+		});
+
+		local Body = Library:CreateLabel({
+			Position = UDim2.fromOffset(10, 30);
+			Size = UDim2.new(1, -20, 0, 16);
+			Text = '';
+			TextSize = 14;
+			TextWrapped = true;
+			TextXAlignment = Enum.TextXAlignment.Left;
+			TextYAlignment = Enum.TextYAlignment.Top;
+			ZIndex = 413;
+			Parent = Inner;
+		});
+
+		local ButtonHeight = Library.IsMobile and 38 or 26;
+
+		local NoButton = Library:Create('TextButton', {
+			AnchorPoint = Vector2.new(0, 1);
+			AutoButtonColor = false;
+			BackgroundColor3 = Library.BackgroundColor;
+			BorderColor3 = Library.OutlineColor;
+			Font = Library.Font;
+			Position = UDim2.new(0, 10, 1, -10);
+			Size = UDim2.new(0.5, -14, 0, ButtonHeight);
+			Text = 'Cancel';
+			TextColor3 = Library.FontColor;
+			TextSize = 14;
+			ZIndex = 413;
+			Parent = Inner;
+		});
+
+		Library:ApplyTextStroke(NoButton);
+		Library:AddToRegistry(NoButton, {
+			BackgroundColor3 = 'BackgroundColor';
+			BorderColor3 = 'OutlineColor';
+			TextColor3 = 'FontColor';
+		});
+
+		local YesButton = Library:Create('TextButton', {
+			AnchorPoint = Vector2.new(1, 1);
+			AutoButtonColor = false;
+			BackgroundColor3 = Library.BackgroundColor;
+			BorderColor3 = Library.RiskColor;
+			Font = Library.Font;
+			Position = UDim2.new(1, -10, 1, -10);
+			Size = UDim2.new(0.5, -14, 0, ButtonHeight);
+			Text = '';
+			TextColor3 = Library.RiskColor;
+			TextSize = 14;
+			ZIndex = 413;
+			Parent = Inner;
+		});
+
+		Library:ApplyTextStroke(YesButton);
+		Library:AddToRegistry(YesButton, {
+			BackgroundColor3 = 'BackgroundColor';
+		});
+
+		ConfirmBox = {
+			Overlay = Overlay;
+			Window = Window;
+			Title = Title;
+			Body = Body;
+			YesButton = YesButton;
+			ButtonHeight = ButtonHeight;
+			Stamp = 0;
+		};
+
+		function ConfirmBox.Close(Accepted)
+			if not ConfirmBox.Open then
+				return;
+			end;
+
+			local Func = Accepted and ConfirmBox.OnYes or ConfirmBox.OnNo;
+
+			ConfirmBox.Open = false;
+			ConfirmBox.OnYes = nil;
+			ConfirmBox.OnNo = nil;
+
+			Elevate();
+
+			Overlay.Visible = false;
+			Window.Visible = false;
+			Library.OpenedFrames[Window] = nil;
+			Library.PickerOpen = false;
+			Library.CanDrag = true;
+
+			if Func then
+				Library:SafeCallback(Func);
+			end;
+		end;
+
+		NoButton.MouseButton1Click:Connect(function()
+			ConfirmBox.Close(false);
+		end);
+
+		YesButton.MouseButton1Click:Connect(function()
+			if ConfirmBox.Ready then
+				ConfirmBox.Close(true);
+			end;
+		end);
+
+		table.insert(Library.PopupClosers, function()
+			ConfirmBox.Close(false);
+		end);
+	end;
+
+	local Box = ConfirmBox;
+	local Text = tostring(Info.Text or '');
+	local Width = math.min(340, ScreenGui.AbsoluteSize.X - 24);
+	local _, TextHeight = Library:GetTextBounds(Text, Library.Font, 14, Vector2.new(Width - 22, 1000));
+
+	if Text == '' then
+		TextHeight = 0;
+	end;
+
+	Box.Title.Text = tostring(Info.Title or 'Are you sure?');
+	Box.Body.Text = Text;
+	Box.Body.Size = UDim2.new(1, -20, 0, TextHeight);
+	Box.YesButton.Text = tostring(Info.Button or 'Confirm');
+	Box.YesButton.TextColor3 = Library.DisabledColor;
+	Box.YesButton.BorderColor3 = Library.OutlineColor;
+	Box.Window.Size = UDim2.fromOffset(Width, 32 + TextHeight + (TextHeight > 0 and 12 or 4) + Box.ButtonHeight + 12);
+
+	Box.OnYes = OnYes;
+	Box.OnNo = OnNo;
+	Box.Open = true;
+	Box.Ready = false;
+	Box.Stamp = Box.Stamp + 1;
+
+	Library:HideToolTip();
+
+	Box.Overlay.Visible = true;
+	Box.Window.Visible = true;
+	Library.OpenedFrames[Box.Window] = true;
+	Library.PickerOpen = true;
+	Library.CanDrag = false;
+
+	local Stamp = Box.Stamp;
+
+	task.delay(tonumber(Info.Delay) or 1, function()
+		if Box.Open and Box.Stamp == Stamp and not Library.Unloaded then
+			Elevate();
+
+			Box.Ready = true;
+			Box.YesButton.TextColor3 = Library.RiskColor;
+			Box.YesButton.BorderColor3 = Library.RiskColor;
+		end;
+	end);
+
+	return true;
+end;
+
 local NumberSuffixes = {
 	{ 'k', 1e3 };
 	{ 'm', 1e6 };
@@ -4250,6 +4484,24 @@ do
 				if type(Reason) == 'string' and Reason ~= '' then
 					Library:Notify({ Text = Reason; Time = 3; Type = 'warning'; Key = 'ToggleDisabled_' .. tostring(Idx) });
 				end;
+
+				return;
+			end;
+
+			if Info.Confirm and not Toggle.Value then
+				local Ask = type(Info.Confirm) == 'table' and Info.Confirm or { Text = type(Info.Confirm) == 'string' and Info.Confirm or nil };
+
+				Library:Confirm({
+					Title = Ask.Title or ('Turn on %s?'):format(tostring(Info.Text));
+					Text = Ask.Text;
+					Button = Ask.Button or 'Turn On';
+					Delay = Ask.Delay;
+				}, function()
+					if not Toggle.Value and not Toggle.Disabled then
+						Toggle:SetValue(true);
+						Library:AttemptSave();
+					end;
+				end);
 
 				return;
 			end;
