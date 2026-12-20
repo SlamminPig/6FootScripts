@@ -9793,10 +9793,15 @@ function Library:CreateWindow(...)
 				BackgroundColor3 = 'AccentColor';
 			});
 
+			local CanCollapse = Library.GroupboxCollapse ~= false;
+			local CollapseWidth = Library.IsMobile and 26 or 18;
+			local CollapsePrefix = tostring(Name) .. '/tabs/';
+			local CollapseKey = nil;
+
 			local TabboxButtons = Library:Create('Frame', {
 				BackgroundTransparency = 1;
 				Position = UDim2.new(0, 0, 0, 1);
-				Size = UDim2.new(1, 0, 0, TabHeight);
+				Size = UDim2.new(1, CanCollapse and -CollapseWidth or 0, 0, TabHeight);
 				ZIndex = 5;
 				Parent = BoxInner;
 			});
@@ -9807,6 +9812,84 @@ function Library:CreateWindow(...)
 				SortOrder = Enum.SortOrder.LayoutOrder;
 				Parent = TabboxButtons;
 			});
+
+			local CollapseButton = Library:Create('Frame', {
+				AnchorPoint = Vector2.new(1, 0);
+				BackgroundColor3 = Library.MainColor;
+				BorderColor3 = Color3.new(0, 0, 0);
+				Position = UDim2.new(1, 0, 0, 1);
+				Size = UDim2.fromOffset(CollapseWidth, TabHeight);
+				Visible = CanCollapse;
+				ZIndex = 6;
+				Parent = BoxInner;
+			});
+
+			Library:AddToRegistry(CollapseButton, {
+				BackgroundColor3 = 'MainColor';
+			});
+
+			local CollapseMark = Library:CreateLabel({
+				Size = UDim2.new(1, 0, 1, 0);
+				TextSize = 14;
+				Text = '-';
+				TextXAlignment = Enum.TextXAlignment.Center;
+				ZIndex = 7;
+				Parent = CollapseButton;
+			});
+
+			Tabbox.Collapsed = false;
+
+			function Tabbox:SetCollapsed(Collapsed, NoSave)
+				Elevate();
+				Collapsed = Collapsed == true;
+
+				if Tabbox.Collapsed == Collapsed then
+					return;
+				end;
+
+				Tabbox.Collapsed = Collapsed;
+				CollapseMark.Text = Collapsed and '+' or '-';
+
+				if Collapsed then
+					for _, Tab in next, Tabbox.Tabs do
+						Tab:Hide();
+					end;
+
+					for _, Option in next, Options do
+						if Option.Type == 'Dropdown' then
+							Option:CloseDropdown();
+						end;
+					end;
+
+					for _, Close in ipairs(Library.PopupClosers) do
+						pcall(Close);
+					end;
+
+					Library:HideToolTip();
+
+					BoxOuter.Size = UDim2.new(1, 0, 0, TabHeight + 4);
+				elseif Tabbox.Active then
+					Tabbox.Active:Show();
+				end;
+
+				if not NoSave and CollapseKey then
+					SaveGroupboxCollapsed(CollapseKey, Collapsed);
+				end;
+			end;
+
+			CollapseButton.InputBegan:Connect(function(Input)
+				if Library.GroupboxCollapse == false or Library:MouseIsOverOpenedFrame(Input) then
+					return;
+				end;
+
+				if Input.UserInputType == Enum.UserInputType.MouseButton1 then
+					Tabbox:SetCollapsed(not Tabbox.Collapsed);
+				elseif Input.UserInputType == Enum.UserInputType.Touch then
+					TrackTap(Input, BoxOuter:FindFirstAncestorWhichIsA('ScrollingFrame'), function()
+						Tabbox:SetCollapsed(not Tabbox.Collapsed);
+					end);
+				end;
+			end);
 
 			function Tabbox:AddTab(Name)
 				local Tab = {};
@@ -9862,6 +9945,13 @@ function Library:CreateWindow(...)
 				});
 
 				function Tab:Show()
+					Tabbox.Active = Tab;
+
+					if Tabbox.Collapsed then
+						Tabbox:SetCollapsed(false);
+						return;
+					end;
+
 					for _, Tab in next, Tabbox.Tabs do
 						Tab:Hide();
 					end;
@@ -9937,6 +10027,13 @@ function Library:CreateWindow(...)
 
 				if #TabboxButtons:GetChildren() == 2 then
 					Tab:Show();
+
+					CollapseKey = CollapsePrefix .. tostring(Info.Name or Name);
+					CollapseGroups[CollapseKey] = Tabbox;
+
+					if CollapseState[CollapseKey] and CanCollapse then
+						Tabbox:SetCollapsed(true, true);
+					end;
 				end;
 
 				return Tab;
