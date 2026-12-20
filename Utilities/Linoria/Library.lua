@@ -9820,7 +9820,7 @@ function Library:CreateWindow(...)
 				Position = UDim2.new(1, 0, 0, 1);
 				Size = UDim2.fromOffset(CollapseWidth, TabHeight);
 				Visible = CanCollapse;
-				ZIndex = 6;
+				ZIndex = 8;
 				Parent = BoxInner;
 			});
 
@@ -9833,11 +9833,31 @@ function Library:CreateWindow(...)
 				TextSize = 14;
 				Text = '-';
 				TextXAlignment = Enum.TextXAlignment.Center;
-				ZIndex = 7;
+				ZIndex = 9;
 				Parent = CollapseButton;
 			});
 
 			Tabbox.Collapsed = false;
+			Tabbox.Single = false;
+
+			function Tabbox:UpdateHeader()
+				Elevate();
+
+				local Count = 0;
+
+				for _ in next, Tabbox.Tabs do
+					Count = Count + 1;
+				end;
+
+				local Single = CanCollapse and Count == 1;
+
+				Tabbox.Single = Single;
+				TabboxButtons.Size = UDim2.new(1, (CanCollapse and not Single) and -CollapseWidth or 0, 0, TabHeight);
+				CollapseButton.BackgroundTransparency = Single and 1 or 0;
+				CollapseButton.BorderSizePixel = Single and 0 or 1;
+				CollapseButton.Size = UDim2.fromOffset(Single and 12 or CollapseWidth, TabHeight);
+				CollapseButton.Position = UDim2.new(1, Single and -6 or 0, 0, 1);
+			end;
 
 			function Tabbox:SetCollapsed(Collapsed, NoSave)
 				Elevate();
@@ -9877,17 +9897,26 @@ function Library:CreateWindow(...)
 				end;
 			end;
 
+			local LastToggle = 0;
+
+			local function ToggleCollapsed()
+				if tick() - LastToggle < 0.2 then
+					return;
+				end;
+
+				LastToggle = tick();
+				Tabbox:SetCollapsed(not Tabbox.Collapsed);
+			end;
+
 			CollapseButton.InputBegan:Connect(function(Input)
 				if Library.GroupboxCollapse == false or Library:MouseIsOverOpenedFrame(Input) then
 					return;
 				end;
 
 				if Input.UserInputType == Enum.UserInputType.MouseButton1 then
-					Tabbox:SetCollapsed(not Tabbox.Collapsed);
+					ToggleCollapsed();
 				elseif Input.UserInputType == Enum.UserInputType.Touch then
-					TrackTap(Input, BoxOuter:FindFirstAncestorWhichIsA('ScrollingFrame'), function()
-						Tabbox:SetCollapsed(not Tabbox.Collapsed);
-					end);
+					TrackTap(Input, BoxOuter:FindFirstAncestorWhichIsA('ScrollingFrame'), ToggleCollapsed);
 				end;
 			end);
 
@@ -10002,19 +10031,26 @@ function Library:CreateWindow(...)
 				end;
 
 				Button.InputBegan:Connect(function(Input)
-					if Input.UserInputType == Enum.UserInputType.MouseButton1 and not Library:MouseIsOverOpenedFrame() then
+					local function Pick()
+						if Tabbox.Single then
+							ToggleCollapsed();
+							return;
+						end;
+
 						Tab:Show();
 						Tab:Resize();
+					end;
+
+					if Input.UserInputType == Enum.UserInputType.MouseButton1 and not Library:MouseIsOverOpenedFrame() then
+						Pick();
 					elseif Input.UserInputType == Enum.UserInputType.Touch then
-						TrackTap(Input, Button:FindFirstAncestorWhichIsA('ScrollingFrame'), function()
-							Tab:Show();
-							Tab:Resize();
-						end);
+						TrackTap(Input, Button:FindFirstAncestorWhichIsA('ScrollingFrame'), Pick);
 					end;
 				end);
 
 				Tab.Container = Container;
 				Tabbox.Tabs[Name] = Tab;
+				Tabbox:UpdateHeader();
 				Tab.SearchPath = { Owner = TabSearch; Group = Name };
 				Tab.SearchShow = function()
 					Tab:Show();
