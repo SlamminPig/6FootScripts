@@ -117,13 +117,11 @@ local ThemeManager = {} do
 		end
 
 		local isDefault = true
-		if content then
-			if self.BuiltInThemes[content] then
-				theme = content
-			elseif self:GetCustomTheme(content) then
-				theme = content
-				isDefault = false;
-			end
+		if content and self.BuiltInThemes[content] then
+			theme = content
+		elseif content and self:GetCustomTheme(content) then
+			theme = content
+			isDefault = false;
 		elseif self.BuiltInThemes[self.DefaultTheme] then
 		 	theme = self.DefaultTheme
 		end
@@ -229,7 +227,7 @@ local ThemeManager = {} do
 
 		local function onFrame()
 			local now = os.clock()
-			if now - lastUpdate < 1 / 30 then
+			if now - lastUpdate < (self.Library.Toggled == false and 1 / 10 or 1 / 30) then
 				return
 			end
 
