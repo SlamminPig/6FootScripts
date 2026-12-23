@@ -894,7 +894,7 @@ function Library:UpdateColorsUsingRegistry(Fields)
 				if not Fields or Fields[ColorIdx] then
 					Object.Instance[Property] = Library[ColorIdx];
 				end;
-			elseif type(ColorIdx) == 'function' then
+			elseif type(ColorIdx) == 'function' and (not Fields or Fields.MainColor) then
 				Object.Instance[Property] = ColorIdx()
 			end
 		end;
@@ -2396,7 +2396,7 @@ do
 				local Text = '';
 
 				task.spawn(function()
-					while (not Break) do
+					while (not Break and not Library.Unloaded) do
 						if Text == '...' then
 							Text = '';
 						end;
@@ -2411,7 +2411,7 @@ do
 				task.wait(0.2);
 
 				local Event;
-				Event = InputService.InputBegan:Connect(function(Input)
+				Event = Library:Connect(InputService.InputBegan, function(Input)
 					local Key;
 
 					if Input.UserInputType == Enum.UserInputType.Keyboard then
@@ -3542,6 +3542,7 @@ local function CreateRepeater(Anchor, Nudge, Blocked)
 end;
 
 local DropHistories = {};
+local WrappedLabels = {};
 
 local function ResolveKindColor(Kind)
 	if typeof(Kind) == 'Color3' then
@@ -3656,6 +3657,14 @@ do
 
 		if (not DoesWrap) then
 			setmetatable(Label, BaseAddons);
+		else
+			table.insert(WrappedLabels, Label);
+
+			TextLabel:GetPropertyChangedSignal('AbsoluteSize'):Connect(function()
+				if TextLabel.AbsoluteSize.X > 0 and TextLabel.AbsoluteSize.X ~= Label.WrapWidth then
+					Label:SetText(TextLabel.Text);
+				end;
+			end);
 		end
 
 		Groupbox:AddBlank(5);
@@ -4054,7 +4063,7 @@ do
 			TextStrokeTransparency = 0;
 			TextXAlignment = Enum.TextXAlignment.Left;
 
-			ClearTextOnFocus = (typeof(Info.ClearTextOnFocus) ~= "boolean" and not (Info.Secret == true or Info.Suffixes == true) or Info.ClearTextOnFocus == true);
+			ClearTextOnFocus = (typeof(Info.ClearTextOnFocus) ~= "boolean" and Info.Finished == true and not (Info.Secret == true or Info.Suffixes == true) or Info.ClearTextOnFocus == true);
 
 			ZIndex = 7;
 			Parent = Container;
@@ -4177,7 +4186,7 @@ do
 					Library:AttemptSave();
 				end;
 
-				if Special then
+				if Special or (not enter and Box.Text == '') then
 					Revealed = false;
 					ShowText();
 				end;
@@ -7290,7 +7299,9 @@ function Library:Notify(Text, Time, SoundId, Kind)
 	local DisplayText;
 	Text, DisplayText = StampNotifyText(Text);
 
-	local XSize, YSize = Library:GetTextBounds(Text, Library.Font, 14);
+	local ScreenX = ScreenGui.AbsoluteSize.X;
+	local MaxSize = Vector2.new(ScreenX > 0 and ScreenX - 24 or 1920, 1080);
+	local XSize, YSize = Library:GetTextBounds(Text, Library.Font, 14, MaxSize);
 
 	YSize = YSize + 7
 	Elevate();
@@ -7346,8 +7357,9 @@ function Library:Notify(Text, Time, SoundId, Kind)
 
 	local NotifyLabel = Library:CreateLabel({
 		Position = UDim2.new(0, 4, 0, 0);
-		Size = UDim2.new(1, -4, 1, 0);
+		Size = UDim2.new(0, XSize + 4, 1, 0);
 		Text = DisplayText;
+		TextWrapped = true;
 		RichText = true;
 		TextXAlignment = Enum.TextXAlignment.Left;
 		TextSize = 14;
@@ -7436,7 +7448,9 @@ function Library:Notify(Text, Time, SoundId, Kind)
 			return;
 		end;
 
-		XSize = Library:GetTextBounds(Full, Library.Font, 14);
+		XSize, YSize = Library:GetTextBounds(Full, Library.Font, 14, MaxSize);
+		YSize = YSize + 7;
+		NotifyLabel.Size = UDim2.new(0, XSize + 4, 1, 0);
 		NotifyLabel.Text = Display;
 		pcall(NotifyOuter.TweenSize, NotifyOuter, UDim2.new(0, XSize + 8 + 4, 0, YSize), 'Out', 'Quad', 0.2, true);
 	end;
@@ -8684,6 +8698,13 @@ function Library:SetFont(Font)
 		Box:Refresh();
 	end;
 
+	for _, Label in ipairs(WrappedLabels) do
+		if Label.TextLabel.AbsoluteSize.X > 0 then
+			Label.WrapWidth = nil;
+			Label:SetText(Label.TextLabel.Text);
+		end;
+	end;
+
 	local Window = Library.Window;
 
 	if Window then
@@ -8933,6 +8954,65 @@ function Library:CreateWindow(...)
 		ZIndex = 1;
 		Parent = TabArea;
 	});
+
+	local TabArrows = {};
+	local ArrowWidth = Library.IsMobile and 24 or 18;
+
+	for Text, Direction in next, { ['<'] = -1, ['>'] = 1 } do
+		local Arrow = Library:Create('Frame', {
+			AnchorPoint = Vector2.new(Direction == 1 and 1 or 0, 0);
+			BackgroundColor3 = Library.MainColor;
+			BorderColor3 = Library.OutlineColor;
+			Position = Direction == 1 and UDim2.new(1, -3, 0, 6) or UDim2.new(0, 8, 0, 6);
+			Size = UDim2.fromOffset(ArrowWidth, 22);
+			Visible = false;
+			ZIndex = 4;
+			Parent = MainSectionInner;
+		});
+
+		Library:AddToRegistry(Arrow, {
+			BackgroundColor3 = 'MainColor';
+			BorderColor3 = 'OutlineColor';
+		});
+
+		local ArrowLabel = Library:CreateLabel({
+			Size = UDim2.new(1, 0, 1, 0);
+			Text = Text;
+			TextColor3 = Library.AccentColor;
+			ZIndex = 5;
+			Parent = Arrow;
+		});
+
+		Library.RegistryMap[ArrowLabel].Properties.TextColor3 = 'AccentColor';
+
+		local function Scroll()
+			local Max = math.max(0, TabArea.AbsoluteCanvasSize.X - TabArea.AbsoluteSize.X);
+			local X = math.clamp(TabArea.CanvasPosition.X + TabArea.AbsoluteSize.X * 0.6 * Direction, 0, Max);
+
+			Elevate();
+			TweenService:Create(TabArea, TweenInfo.new(0.2), { CanvasPosition = Vector2.new(X, 0) }):Play();
+		end;
+
+		Arrow.InputBegan:Connect(function(Input)
+			if Input.UserInputType == Enum.UserInputType.MouseButton1 and not Library:MouseIsOverOpenedFrame() then
+				Scroll();
+			elseif Input.UserInputType == Enum.UserInputType.Touch and not Library:MouseIsOverOpenedFrame(Input) then
+				TrackTap(Input, TabArea, Scroll);
+			end;
+		end);
+
+		TabArrows[Direction] = Arrow;
+	end;
+
+	local function UpdateTabArrows()
+		Elevate();
+		TabArrows[-1].Visible = TabArea.CanvasPosition.X > 2;
+		TabArrows[1].Visible = TabArea.CanvasPosition.X < TabArea.AbsoluteCanvasSize.X - TabArea.AbsoluteSize.X - 2;
+	end;
+
+	for _, Property in next, { 'CanvasPosition', 'AbsoluteCanvasSize', 'AbsoluteSize' } do
+		TabArea:GetPropertyChangedSignal(Property):Connect(UpdateTabArrows);
+	end;
 
 	local TabContainer = Library:Create('Frame', {
 		BackgroundColor3 = Library.MainColor;
@@ -9647,6 +9727,12 @@ function Library:CreateWindow(...)
 			Groupbox.Collapsed = false;
 
 			local CollapseKey = tostring(Name) .. '/' .. tostring(Info.Name);
+			local CollapseCount = 1;
+
+			while CollapseGroups[CollapseKey] do
+				CollapseCount = CollapseCount + 1;
+				CollapseKey = tostring(Name) .. '/' .. tostring(Info.Name) .. '#' .. CollapseCount;
+			end;
 
 			local CollapseMark = Library:CreateLabel({
 				AnchorPoint = Vector2.new(1, 0);
@@ -10064,7 +10150,14 @@ function Library:CreateWindow(...)
 				if #TabboxButtons:GetChildren() == 2 then
 					Tab:Show();
 
+					local CollapseCount = 1;
 					CollapseKey = CollapsePrefix .. tostring(Info.Name or Name);
+
+					while CollapseGroups[CollapseKey] do
+						CollapseCount = CollapseCount + 1;
+						CollapseKey = CollapsePrefix .. tostring(Info.Name or Name) .. '#' .. CollapseCount;
+					end;
+
 					CollapseGroups[CollapseKey] = Tabbox;
 
 					if CollapseState[CollapseKey] and CanCollapse then
@@ -10089,6 +10182,12 @@ function Library:CreateWindow(...)
 		end;
 
 		TabButton.InputBegan:Connect(function(Input)
+			for _, Arrow in next, TabArrows do
+				if Arrow.Visible and Library:MouseIsOverFrame(Arrow, Input) then
+					return;
+				end;
+			end;
+
 			if Input.UserInputType == Enum.UserInputType.MouseButton1 then
 				Tab:ShowTab();
 			elseif Input.UserInputType == Enum.UserInputType.Touch then
@@ -10456,8 +10555,8 @@ function Library:CreateWindow(...)
 				local TabButton = Path.Owner.Button;
 				local Left = TabButton.AbsolutePosition.X - TabArea.AbsolutePosition.X;
 
-				if Left < 0 or Left + TabButton.AbsoluteSize.X > TabArea.AbsoluteSize.X then
-					TabArea.CanvasPosition = Vector2.new(math.max(0, Left + TabArea.CanvasPosition.X - 8), 0);
+				if Left < ArrowWidth or Left + TabButton.AbsoluteSize.X > TabArea.AbsoluteSize.X - ArrowWidth then
+					TabArea.CanvasPosition = Vector2.new(math.max(0, Left + TabArea.CanvasPosition.X - ArrowWidth - 8), 0);
 				end;
 
 				local Side = Target:FindFirstAncestorWhichIsA('ScrollingFrame');
