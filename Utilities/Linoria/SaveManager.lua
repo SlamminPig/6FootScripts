@@ -370,7 +370,15 @@ local SaveManager = {} do
 		end
 
 		for _, option in ipairs(toggles) do
-			task.spawn(function() self.Parser[option.type].Load(option.idx, option) end)
+			if not option.value then
+				task.spawn(function() self.Parser[option.type].Load(option.idx, option) end)
+			end
+		end
+
+		for _, option in ipairs(toggles) do
+			if option.value then
+				task.spawn(function() self.Parser[option.type].Load(option.idx, option) end)
+			end
 		end
 
 		return true
@@ -414,6 +422,10 @@ local SaveManager = {} do
 		local read, content = pcall(readfile, file)
 		if not read then return false, 'read file error' end
 
+		if name ~= self.CurrentConfig then
+			self:FlushAutoSave()
+		end
+
 		local success, err = self:Import(content)
 		if success then
 			self.CurrentConfig = name
@@ -433,6 +445,14 @@ local SaveManager = {} do
 
 		local success, decoded = pcall(delfile, file)
 		if not success then return false, 'delete file error' end
+
+		local autoload = self.Folder .. '/settings/autoload.txt'
+		if isfile(autoload) then
+			local read, current = pcall(readfile, autoload)
+			if read and current == name and pcall(delfile, autoload) and self.AutoloadLabel then
+				self.AutoloadLabel:SetText('Current autoload config: none')
+			end
+		end
 
 		if self.CurrentConfig == name then
 			self.CurrentConfig = nil
