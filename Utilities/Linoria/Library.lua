@@ -8780,8 +8780,8 @@ function Library:SetGroupboxSaveFile(Path)
 
 		if Success and type(Data) == 'table' then
 			for Key, Value in next, Data do
-				if type(Key) == 'string' and Value == true then
-					State[Key] = true;
+				if type(Key) == 'string' and (Value == true or type(Value) == 'string') then
+					State[Key] = Value;
 				end;
 			end;
 		end;
@@ -8791,6 +8791,10 @@ function Library:SetGroupboxSaveFile(Path)
 
 	for Key, Groupbox in next, CollapseGroups do
 		Groupbox:SetCollapsed(Library.GroupboxCollapse ~= false and State[Key] == true, true);
+
+		if Groupbox.RestoreTab then
+			Groupbox:RestoreTab();
+		end;
 	end;
 end;
 
@@ -9983,6 +9987,22 @@ function Library:CreateWindow(...)
 				end;
 			end;
 
+			function Tabbox:RestoreTab()
+				Elevate();
+
+				local Saved = Library.RememberTab and CollapseKey and Tabbox.Tabs[CollapseState[CollapseKey .. '/selected']];
+
+				if not Saved or Tabbox.Active == Saved then
+					return;
+				end;
+
+				if Tabbox.Collapsed then
+					Tabbox.Active = Saved;
+				else
+					Saved:Show();
+				end;
+			end;
+
 			local LastToggle = 0;
 
 			local function ToggleCollapsed()
@@ -10125,6 +10145,10 @@ function Library:CreateWindow(...)
 
 						Tab:Show();
 						Tab:Resize();
+
+						if Library.RememberTab and CollapseKey and CollapseState[CollapseKey .. '/selected'] ~= Name then
+							SaveGroupboxCollapsed(CollapseKey .. '/selected', Name);
+						end;
 					end;
 
 					if Input.UserInputType == Enum.UserInputType.MouseButton1 and not Library:MouseIsOverOpenedFrame() then
@@ -10164,6 +10188,8 @@ function Library:CreateWindow(...)
 						Tabbox:SetCollapsed(true, true);
 					end;
 				end;
+
+				Tabbox:RestoreTab();
 
 				return Tab;
 			end;
