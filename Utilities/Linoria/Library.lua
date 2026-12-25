@@ -30,6 +30,8 @@ if type(OldLibrary) == 'table' and type(OldLibrary.Unload) == 'function' and not
 	pcall(OldLibrary.Unload, OldLibrary);
 end;
 
+Elevate();
+
 local ScreenGui = Instance.new('ScreenGui');
 ProtectGui(ScreenGui);
 
@@ -192,8 +194,19 @@ local function AddListener(Object, Field, Func)
 	if not List then
 		List = {};
 		rawset(Object, ListField, List);
+
+		local Version = 0;
+
 		rawset(Object, Field, function(...)
+			Version = Version + 1;
+
+			local Mine = Version;
+
 			for _, Listener in ipairs(table.clone(List)) do
+				if Field == 'Changed' and Mine ~= Version then
+					break;
+				end;
+
 				if Library.NotifyOnError then
 					Library:SafeCallback(Listener, ...);
 				else
@@ -369,7 +382,7 @@ function Library:MakeDraggable(Instance, Cutoff)
 				Dragging = false
 				return;
 			end
-			if not Dragging and Instance.Visible and IsMenuVisible() and Library:MouseIsOverFrame(Instance, Input) then
+			if not Dragging and Instance.Visible and IsMenuVisible() and not Library.PickerOpen and Library:MouseIsOverFrame(Instance, Input) and not Library:MouseIsOverOpenedFrame(Input) then
 				if Input.Position.Y - Instance.AbsolutePosition.Y > (Cutoff or 40) + 10 then
 					return;
 				end;
@@ -902,6 +915,10 @@ function Library:UpdateColorsUsingRegistry(Fields)
 end;
 
 function Library:GiveSignal(Signal)
+	if Library.Unloaded then
+		Signal:Disconnect();
+		return;
+	end;
 
 	table.insert(Library.Signals, Signal)
 end
@@ -933,6 +950,7 @@ function Library:Unload()
 	end
 	table.clear(Library.Threads)
 
+	Elevate();
 	ScreenGui:Destroy()
 
 	if getgenv().Library == Library then
@@ -1453,6 +1471,7 @@ end;
 
 local function TrackTap(Input, Scroller, Callback)
 	TapTracker = {
+		Input = Input;
 		Start = Input.Position;
 		Scroller = Scroller;
 		Canvas = Scroller and Scroller.CanvasPosition;
@@ -1461,7 +1480,7 @@ local function TrackTap(Input, Scroller, Callback)
 end;
 
 Library:GiveSignal(InputService.InputEnded:Connect(function(Input)
-	if Input.UserInputType ~= Enum.UserInputType.Touch or not TapTracker then
+	if not TapTracker or TapTracker.Input ~= Input then
 		return;
 	end;
 
@@ -1530,7 +1549,6 @@ do
 			Name = 'Color';
 			BackgroundColor3 = Color3.new(1, 1, 1);
 			BorderColor3 = Color3.new(0, 0, 0);
-			Position = UDim2.fromOffset(DisplayFrame.AbsolutePosition.X, DisplayFrame.AbsolutePosition.Y + 18),
 			Size = UDim2.fromOffset(230, Info.Transparency and 271 or 253);
 			Active = true;
 			Visible = false;
@@ -1538,9 +1556,16 @@ do
 			Parent = ScreenGui,
 		});
 
-		DisplayFrame:GetPropertyChangedSignal('AbsolutePosition'):Connect(function()
-			PickerFrameOuter.Position = UDim2.fromOffset(DisplayFrame.AbsolutePosition.X, DisplayFrame.AbsolutePosition.Y + 18);
-		end)
+		local function UpdatePickerPosition()
+			local Screen, Size = ScreenGui.AbsoluteSize, PickerFrameOuter.Size;
+
+			PickerFrameOuter.Position = UDim2.fromOffset(
+				math.clamp(DisplayFrame.AbsolutePosition.X, 0, math.max(0, Screen.X - Size.X.Offset)),
+				math.clamp(DisplayFrame.AbsolutePosition.Y + 18, 0, math.max(0, Screen.Y - Size.Y.Offset))
+			);
+		end;
+
+		DisplayFrame:GetPropertyChangedSignal('AbsolutePosition'):Connect(UpdatePickerPosition);
 
 		local PickerFrameInner = Library:Create('Frame', {
 			BackgroundColor3 = Library.BackgroundColor;
@@ -1740,6 +1765,7 @@ do
 			ContextMenu.Options = {}
 			ContextMenu.Container = Library:Create('Frame', {
 				BorderColor3 = Color3.new(),
+				Active = true,
 				ZIndex = 14,
 
 				Visible = false,
@@ -1809,7 +1835,7 @@ do
 			end
 
 			function ContextMenu:Hide()
-				if Library.IsMobile then
+				if Library.IsMobile and self.Container.Visible then
 					Library.CanDrag = true;
 				end;
 
@@ -1913,6 +1939,7 @@ do
 				local success, result = pcall(Color3.fromHex, HueBox.Text)
 				if success and typeof(result) == 'Color3' then
 					ColorPicker.Hue, ColorPicker.Sat, ColorPicker.Vib = Color3.toHSV(result)
+					Library:AttemptSave();
 				end
 			end
 
@@ -1928,6 +1955,7 @@ do
 						math.clamp(tonumber(g), 0, 255),
 						math.clamp(tonumber(b), 0, 255)
 					))
+					Library:AttemptSave();
 				end
 			end
 
@@ -1977,6 +2005,7 @@ do
 				end;
 			end;
 
+			UpdatePickerPosition();
 			PickerFrameOuter.Visible = true;
 			Library.OpenedFrames[PickerFrameOuter] = true;
 		end;
@@ -2021,9 +2050,14 @@ do
 					local MaxY = MinY + SatVibMap.AbsoluteSize.Y;
 					local MouseY = math.clamp(select(2, GetPointerPosition(Input)), MinY, MaxY);
 
-					ColorPicker.Sat = (MouseX - MinX) / (MaxX - MinX);
-					ColorPicker.Vib = 1 - ((MouseY - MinY) / (MaxY - MinY));
-					ColorPicker:Display();
+					local Sat = (MouseX - MinX) / (MaxX - MinX);
+					local Vib = 1 - ((MouseY - MinY) / (MaxY - MinY));
+
+					if Sat ~= ColorPicker.Sat or Vib ~= ColorPicker.Vib then
+						ColorPicker.Sat = Sat;
+						ColorPicker.Vib = Vib;
+						ColorPicker:Display();
+					end;
 
 					RenderStepped:Wait();
 				end;
@@ -2039,8 +2073,12 @@ do
 					local MaxY = MinY + HueSelectorInner.AbsoluteSize.Y;
 					local MouseY = math.clamp(select(2, GetPointerPosition(Input)), MinY, MaxY);
 
-					ColorPicker.Hue = ((MouseY - MinY) / (MaxY - MinY));
-					ColorPicker:Display();
+					local Hue = ((MouseY - MinY) / (MaxY - MinY));
+
+					if Hue ~= ColorPicker.Hue then
+						ColorPicker.Hue = Hue;
+						ColorPicker:Display();
+					end;
 
 					RenderStepped:Wait();
 				end;
@@ -2100,9 +2138,12 @@ do
 						local MaxX = MinX + TransparencyBoxInner.AbsoluteSize.X;
 						local MouseX = math.clamp((GetPointerPosition(Input)), MinX, MaxX);
 
-						ColorPicker.Transparency = 1 - ((MouseX - MinX) / (MaxX - MinX));
+						local Transparency = 1 - ((MouseX - MinX) / (MaxX - MinX));
 
-						ColorPicker:Display();
+						if Transparency ~= ColorPicker.Transparency then
+							ColorPicker.Transparency = Transparency;
+							ColorPicker:Display();
+						end;
 
 						RenderStepped:Wait();
 					end;
@@ -2201,6 +2242,7 @@ do
 			BorderColor3 = Color3.new(0, 0, 0);
 			Position = UDim2.fromOffset(ToggleLabel.AbsolutePosition.X + ToggleLabel.AbsoluteSize.X + 4, ToggleLabel.AbsolutePosition.Y + 1);
 			Size = UDim2.new(0, 60, 0, 45 + 2);
+			Active = true;
 			Visible = false;
 			ZIndex = 14;
 			Parent = ScreenGui;
@@ -2373,7 +2415,8 @@ do
 
 		function KeyPicker:DoClick()
 			if ParentObj.Type == 'Toggle' and KeyPicker.SyncToggleState then
-				ParentObj:SetValue(not ParentObj.Value)
+				ParentObj:Click();
+				KeyPicker.Toggled = ParentObj.Value;
 			end
 
 			Library:SafeCallback(KeyPicker.Callback, KeyPicker.Toggled)
@@ -2389,6 +2432,7 @@ do
 
 			if Input.UserInputType == Enum.UserInputType.MouseButton1 and not Library:MouseIsOverOpenedFrame() then
 				Picking = true;
+				KeyPicker.Picking = true;
 
 				DisplayLabel.Text = '';
 
@@ -2430,6 +2474,7 @@ do
 
 					task.defer(function()
 						Picking = false;
+						KeyPicker.Picking = false;
 					end);
 
 					DisplayLabel.Text = Key;
@@ -3536,6 +3581,12 @@ local function CreateRepeater(Anchor, Nudge, Blocked)
 				Hold(Input, Direction);
 			end;
 		end);
+
+		Outer.InputEnded:Connect(function(Input)
+			if Input.UserInputType == Enum.UserInputType.MouseButton1 then
+				Version = Version + 1;
+			end;
+		end);
 	end;
 
 	return Repeater;
@@ -4182,18 +4233,18 @@ do
 
 		if Textbox.Finished then
 			Box.FocusLost:Connect(function(enter)
-				if enter and Textbox:SetValue(Box.Text) ~= false then
+				if (enter or (Info.ApplyOnLeave and Box.Text ~= '')) and Textbox:SetValue(Box.Text) ~= false then
 					Library:AttemptSave();
 				end;
 
-				if Special or (not enter and Box.Text == '') then
+				if Special or not enter then
 					Revealed = false;
 					ShowText();
 				end;
 			end)
 		else
 			Box:GetPropertyChangedSignal('Text'):Connect(function()
-				if SettingText then
+				if SettingText or (Textbox.Secret and not Revealed and Box.Text == GetShownText()) then
 					return;
 				end;
 
@@ -4507,6 +4558,7 @@ do
 					Delay = Ask.Delay;
 				}, function()
 					if not Toggle.Value and not Toggle.Disabled then
+						Library:AttemptSave();
 						Toggle:SetValue(true);
 						Library:AttemptSave();
 					end;
@@ -4515,6 +4567,7 @@ do
 				return;
 			end;
 
+			Library:AttemptSave();
 			Toggle:SetValue(not Toggle.Value)
 			Library:AttemptSave();
 		end;
@@ -4558,9 +4611,9 @@ do
 				end
 			end
 
+			Library:UpdateDependencyBoxes();
 			Library:SafeCallback(Toggle.Callback, Toggle.Value);
 			Library:SafeCallback(Toggle.Changed, Toggle.Value);
-			Library:UpdateDependencyBoxes();
 		end;
 
 		ToggleRegion.InputBegan:Connect(function(Input)
@@ -6540,6 +6593,11 @@ do
 
 			Dropdown:Display();
 
+			if MobilePicker.Owner == Dropdown then
+				MobilePicker:UpdateRows();
+			end;
+
+			Library:AttemptSave();
 			Library:UpdateDependencyBoxes();
 			Library:SafeCallback(Dropdown.Callback, Dropdown.Value);
 			Library:SafeCallback(Dropdown.Changed, Dropdown.Value);
@@ -7223,6 +7281,7 @@ function Library:Notify(Text, Time, SoundId, Kind)
 		return { Close = function() end };
 	end;
 
+	Elevate();
 	ApplyNotifySide();
 
 	local Key, Cooldown = nil, nil;
@@ -7432,6 +7491,10 @@ function Library:Notify(Text, Time, SoundId, Kind)
 		Parent = NotifyOuter;
 	});
 	Dismiss.MouseButton1Click:Connect(function()
+		if Key ~= nil then
+			NotifyCooldowns[Key] = os.clock();
+		end;
+
 		Close();
 	end);
 
@@ -7494,7 +7557,7 @@ function Library:Notify(Text, Time, SoundId, Kind)
 					break;
 				end;
 
-				task.wait(Left);
+				task.wait(math.min(Left, 0.25));
 			end;
 		end;
 		Close();
@@ -7685,7 +7748,7 @@ function Library:SetUISettingsFile(Path)
 	end;
 	ApplyUISettings();
 	if Library.ResolveMenuState then
-		Library.ResolveMenuState();
+		task.defer(Library.ResolveMenuState);
 	end;
 end;
 
@@ -8351,7 +8414,7 @@ function Library:CreateStatsPanel(Info)
 			Saved = os.time();
 			Game = game.GameId;
 			Run = Now - Panel.StartTime;
-			Stats = {};
+			Stats = ResumeData and table.clone(ResumeData.Stats) or {};
 			Extra = Panel.Extra;
 		};
 
@@ -10224,7 +10287,7 @@ function Library:CreateWindow(...)
 		end);
 
 	Library.TotalTabs = Library.TotalTabs + 1;
-		if Library.TotalTabs == 1 then
+		if next(Window.Tabs) == nil then
 			Tab:ShowTab();
 		end;
 
@@ -10947,8 +11010,12 @@ function Library:CreateWindow(...)
 	end
 
 	Library:GiveSignal(InputService.InputBegan:Connect(function(Input, Processed)
+		if Library.Window ~= Window then
+			return;
+		end;
+
 		if type(Library.ToggleKeybind) == 'table' and Library.ToggleKeybind.Type == 'KeyPicker' then
-			if Input.UserInputType == Enum.UserInputType.Keyboard and Input.KeyCode.Name == Library.ToggleKeybind.Value and not InputService:GetFocusedTextBox() then
+			if Input.UserInputType == Enum.UserInputType.Keyboard and Input.KeyCode.Name == Library.ToggleKeybind.Value and not Library.ToggleKeybind.Picking and not InputService:GetFocusedTextBox() then
 				task.spawn(Library.Toggle)
 			end
 		elseif Input.KeyCode == Enum.KeyCode.RightControl or (Input.KeyCode == Enum.KeyCode.RightShift and (not Processed)) then
