@@ -1,6 +1,7 @@
 local cloneref = cloneref or function(c) return c end
 local Service = setmetatable({}, {__index = function(_, x) return cloneref(game:GetService(x)) end})
 local httpService = Service.HttpService
+local Options = Options
 local ThemeManager = {} do
 	ThemeManager.Folder = 'LinoriaLibSettings'
 
@@ -182,7 +183,8 @@ local ThemeManager = {} do
 	function ThemeManager:GetSavedRainbow()
 		local path = self.Folder .. '/themes/rainbow.txt'
 		local legacy = self.Folder .. '/themes/rainbow.json'
-		if isfile and isfile(legacy) then
+		local saved = isfile and isfile(legacy) and self:GetCustomTheme('rainbow')
+		if type(saved) == 'table' and saved.parts then
 			if not isfile(path) and writefile then
 				pcall(function()
 					writefile(path, readfile(legacy))
@@ -514,6 +516,7 @@ local ThemeManager = {} do
 	end
 	
 	function ThemeManager:SetLibrary(lib)
+		Options = getgenv().Options
 		self.Library = lib
 	end
 
