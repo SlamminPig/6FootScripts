@@ -1,6 +1,7 @@
 local cloneref = cloneref or function(c) return c end
 local Service = setmetatable({}, {__index = function(_, x) return cloneref(game:GetService(x)) end})
 local httpService = Service.HttpService
+local Toggles, Options = Toggles, Options
 
 local SaveManager = {} do
 	SaveManager.Folder = 'LinoriaLibSettings'
@@ -9,6 +10,8 @@ local SaveManager = {} do
 	SaveManager.AutoSave = false
 	SaveManager.Aliases = {}
 	SaveManager.AutoSaveDelay = 2
+	SaveManager.Kept = {}
+	SaveManager.Picks = {}
 	SaveManager.Parser = {
 		Toggle = {
 			Save = function(idx, object) 
@@ -32,10 +35,25 @@ local SaveManager = {} do
 		},
 		Dropdown = {
 			Save = function(idx, object)
-				return { type = 'Dropdown', idx = idx, value = object.Value, multi = object.Multi }
+				local value, picks = object.Value, SaveManager.Picks[idx]
+
+				if object.Multi and type(picks) == 'table' then
+					value = table.clone(value)
+
+					for name, picked in next, picks do
+						if picked and not table.find(object.Values, name) then
+							value[name] = true
+						end
+					end
+				elseif not object.Multi and not value and picks and not table.find(object.Values, picks) then
+					value = picks
+				end
+
+				return { type = 'Dropdown', idx = idx, value = value, multi = object.Multi }
 			end,
 			Load = function(idx, data)
 				if Options[idx] then 
+					SaveManager.Picks[idx] = data.value
 					Options[idx]:SetValue(data.value)
 				end
 			end,
@@ -312,6 +330,12 @@ local SaveManager = {} do
 			table.insert(data.objects, self.Parser[option.Type].Save(idx, option))
 		end
 
+		for idx, option in next, self.Kept do
+			if not Toggles[idx] and not Options[idx] and not self.Ignore[idx] then
+				table.insert(data.objects, option)
+			end
+		end
+
 		local success, encoded = pcall(httpService.JSONEncode, httpService, data)
 		if not success then
 			return nil, 'failed to encode data'
@@ -335,6 +359,8 @@ local SaveManager = {} do
 
 		local toggles = {}
 		local present = {}
+
+		self.Kept = {}
 
 		for _, option in next, decoded.objects do
 			if type(option) == 'table' and option.idx ~= nil then
@@ -361,7 +387,9 @@ local SaveManager = {} do
 			end
 
 			if type(option) == 'table' and self.Parser[option.type] and not self.Ignore[option.idx] then
-				if option.type == 'Toggle' then
+				if not Toggles[option.idx] and not Options[option.idx] then
+					self.Kept[option.idx] = option
+				elseif option.type == 'Toggle' then
 					table.insert(toggles, option)
 				else
 					task.spawn(function() self.Parser[option.type].Load(option.idx, option) end)
@@ -504,6 +532,7 @@ local SaveManager = {} do
 	end
 
 	function SaveManager:SetLibrary(library)
+		Toggles, Options = getgenv().Toggles, getgenv().Options
 		self.Library = library
 		library.SaveManager = self
 		self:SetIgnoreIndexes({ 'MenuKeybind' })
@@ -655,6 +684,7 @@ local SaveManager = {} do
 						return self.Library:Notify('Failed to reset settings: ' .. tostring(err), nil, nil, 'error')
 					end
 
+					self:QueueAutoSave()
 					self.Library:Notify('Reset all settings to defaults')
 				end,
 			})
